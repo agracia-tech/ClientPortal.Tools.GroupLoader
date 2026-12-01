@@ -74,6 +74,40 @@ internal sealed partial class YhcoreDatabase
 		return rows.Single();
 	}
 
+	internal const string SingleChannelSetting = "LifeCounts.EnforceSingleChannelPerClient";
+
+	/// <summary>
+	/// The single-channel rule as crm.usp_LifeCounts_Insert reads it: dbo.fn_GetConfigBool(...) returns BIT; true only
+	/// when it is 1. Stops the run, before any write, when the function does not exist.
+	/// </summary>
+	internal async Task<bool> ReadEnforceSingleChannelAsync(CancellationToken cancellationToken)
+	{
+		// Checked first, in its own batch: a batch that calls a missing function fails without saying which one.
+		var exists = await ReadAsync(
+			sql: "SELECT CAST(CASE WHEN OBJECT_ID(N'dbo.fn_GetConfigBool') IS NULL THEN 0 ELSE 1 END AS bit) AS FunctionExists;",
+			source: "OBJECT_ID(N'dbo.fn_GetConfigBool')",
+			columns: ["FunctionExists"],
+			map: c => c.Boolean("FunctionExists"),
+			cancellationToken: cancellationToken);
+
+		if (!exists.Single())
+		{
+			throw new StopRunException(
+				$"dbo.fn_GetConfigBool does not exist in this database, so the tool cannot read the {SingleChannelSetting} setting that " +
+				"crm.usp_LifeCounts_Insert follows. Nothing was changed.");
+		}
+
+		var values = await ReadAsync(
+			sql: "SELECT dbo.fn_GetConfigBool(@Setting) AS Enforce;",
+			source: $"dbo.fn_GetConfigBool('{SingleChannelSetting}')",
+			columns: ["Enforce"],
+			map: c => c.IsOne("Enforce"),
+			cancellationToken: cancellationToken,
+			parameters: p => p.Add(new SqlParameter("@Setting", SqlDbType.NVarChar, 256) { Value = SingleChannelSetting }));
+
+		return values.Single();
+	}
+
 	/// <summary>Stops unless the connection is dev yhcore. Nothing has been written when this runs.</summary>
 	internal static void Guard(ServerIdentity identity)
 	{

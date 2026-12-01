@@ -168,7 +168,16 @@ internal static class Program
 		var activeGroups = await database.ReadActiveGroupsAsync(keys, today, cancellationToken);
 
 		// 4. The CRM plan: per key, what the CRM needs so that its lives equal the list total.
-		var crmPlan = CrmPlanner.Create(readings, reference, onRecord, activeGroups, today);
+		var enforceSingleChannel = await database.ReadEnforceSingleChannelAsync(cancellationToken);
+		Console.WriteLine($"{YhcoreDatabase.SingleChannelSetting}: {(enforceSingleChannel ? 1 : 0)}");
+
+		var crmPlan = CrmPlanner.Create(
+			readings: readings,
+			reference: reference,
+			onRecord: onRecord,
+			activeGroups: activeGroups,
+			today: today,
+			enforceSingleChannel: enforceSingleChannel);
 		var heldBack = crmPlan.Values
 			.Where(p => p.HeldBack is not null)
 			.ToDictionary(p => p.Key, p => CrmMessages.HeldBack(p, reference, onRecord, today));

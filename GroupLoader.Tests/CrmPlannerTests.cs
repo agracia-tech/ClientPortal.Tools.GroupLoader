@@ -138,6 +138,32 @@ public sealed class CrmPlannerTests
 		Assert.All(plans.Values, p => Assert.Equal(HeldBackReason.BothProgramsOnNewSubAccount, p.HeldBack));
 	}
 
+	/* ---- LifeCounts.EnforceSingleChannelPerClient ---------------------------------------------- */
+
+	[Fact]
+	public void With_the_single_channel_rule_at_1_a_second_program_is_held_back()
+	{
+		var plans = SingleChannelScenario(enforceSingleChannel: true);
+
+		Assert.Equal(HeldBackReason.OtherProgramOnSubAccount, plans[East].HeldBack);
+		Assert.Equal(HeldBackReason.BothProgramsOnNewSubAccount, plans[Key(AcmeSouth, Commercial, Mx)].HeldBack);
+		Assert.Equal(HeldBackReason.BothProgramsOnNewSubAccount, plans[Key(AcmeSouth, Commercial, Rx)].HeldBack);
+	}
+
+	[Fact]
+	public void With_the_single_channel_rule_at_0_a_second_program_is_planned()
+	{
+		var plans = SingleChannelScenario(enforceSingleChannel: false);
+
+		Assert.Equal(3, plans.Count);
+		Assert.All(plans.Values, p =>
+		{
+			Assert.Equal(CrmAction.Create, p.Action);
+			Assert.Null(p.HeldBack);
+			Assert.True(p.NeedsApproval);
+		});
+	}
+
 	[Fact]
 	public void A_changed_total_under_existing_groups_is_held_back()
 	{
@@ -151,14 +177,40 @@ public sealed class CrmPlannerTests
 
 	/* ---- helpers ------------------------------------------------------------------------------ */
 
+	/// <param name="rows">The master list.</param>
+	/// <param name="open">The crm.LifeCounts rows open today.</param>
+	/// <param name="groups">Groups active today.</param>
+	/// <param name="enforceSingleChannel">LifeCounts.EnforceSingleChannelPerClient; 1 unless a test says otherwise.</param>
 	internal static IReadOnlyDictionary<GroupKey, CrmKeyPlan> Plan(
 		IReadOnlyList<MasterListRow> rows,
 		IReadOnlyList<LifeCountOnRecord> open,
-		IReadOnlyList<ActiveGroup>? groups = null)
+		IReadOnlyList<ActiveGroup>? groups = null,
+		bool enforceSingleChannel = true)
 	{
 		var reference = Create();
-		return CrmPlanner.Create(RowParser.ParseAll(rows, reference), reference, OnRecord.Create(open), groups ?? Array.Empty<ActiveGroup>(), Today);
+
+		return CrmPlanner.Create(
+			readings: RowParser.ParseAll(rows, reference),
+			reference: reference,
+			onRecord: OnRecord.Create(open),
+			activeGroups: groups ?? Array.Empty<ActiveGroup>(),
+			today: Today,
+			enforceSingleChannel: enforceSingleChannel);
 	}
+
+	/// <summary>
+	/// Acme East is new on Medical while it has lives open under Pharmacy (another LOB); Acme South is new on both
+	/// Medical and Pharmacy with nothing in the CRM.
+	/// </summary>
+	private static IReadOnlyDictionary<GroupKey, CrmKeyPlan> SingleChannelScenario(bool enforceSingleChannel) => Plan(
+		rows:
+		[
+			Row(excelRow: 2, sub: AcmeEast, program: "Medical"),
+			Row(excelRow: 3, sub: AcmeSouth, program: "Medical"),
+			Row(excelRow: 4, sub: AcmeSouth, program: "Pharmacy")
+		],
+		open: [Open(Key(AcmeEast, Medicare, Rx), 40)],
+		enforceSingleChannel: enforceSingleChannel);
 
 	private static CrmKeyPlan Single(
 		IReadOnlyList<MasterListRow> rows,

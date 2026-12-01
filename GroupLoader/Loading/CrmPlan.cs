@@ -35,10 +35,10 @@ internal enum HeldBackReason
 	/// <summary>dbo.Clients.IsActive is not 1: the CRM procedure refuses the client.</summary>
 	SubAccountInactive,
 
-	/// <summary>The sub-account has an open row on another channel (LifeCounts.EnforceSingleChannelPerClient).</summary>
+	/// <summary>The sub-account has an open row on another channel. Only when LifeCounts.EnforceSingleChannelPerClient is 1.</summary>
 	OtherProgramOnSubAccount,
 
-	/// <summary>The list creates both channels on a sub-account that has no open row.</summary>
+	/// <summary>The list creates both channels on a sub-account that has no open row. Only when LifeCounts.EnforceSingleChannelPerClient is 1.</summary>
 	BothProgramsOnNewSubAccount,
 
 	/// <summary>The key has active groups and its total changes: changing a life count under groups is not designed yet.</summary>
@@ -79,12 +79,22 @@ internal sealed record CrmKeyPlan
 /// </summary>
 internal static class CrmPlanner
 {
+	/// <param name="readings">Every row of the list.</param>
+	/// <param name="reference">Catalogs and clients.</param>
+	/// <param name="onRecord">The crm.LifeCounts rows open today.</param>
+	/// <param name="activeGroups">Groups active today for the keys.</param>
+	/// <param name="today">dbo.GetEasternDate().</param>
+	/// <param name="enforceSingleChannel">
+	/// dbo.fn_GetConfigBool('LifeCounts.EnforceSingleChannelPerClient') is 1: crm.usp_LifeCounts_Insert refuses a
+	/// second channel on a sub-account, so such keys are held back. When it is not 1, they are planned like any other.
+	/// </param>
 	internal static IReadOnlyDictionary<GroupKey, CrmKeyPlan> Create(
 		IReadOnlyList<RowReading> readings,
 		ReferenceData reference,
 		OnRecord onRecord,
 		IReadOnlyList<ActiveGroup> activeGroups,
-		DateOnly today)
+		DateOnly today,
+		bool enforceSingleChannel)
 	{
 		var keysWithProblems = LoadPlan.KeysWithProblems(readings);
 		var keysWithGroups = activeGroups.Select(g => g.Key).ToHashSet();
@@ -121,7 +131,17 @@ internal static class CrmPlanner
 
 		// Second pass: the held-back reasons, first one that applies.
 		return firstPass
-			.Select(p => p with { HeldBack = HeldBackFor(p, reference, onRecord, keysWithGroups, newOnBothChannels, today) })
+			.Select(p => p with
+			{
+				HeldBack = HeldBackFor(
+					plan: p,
+					reference: reference,
+					onRecord: onRecord,
+					keysWithGroups: keysWithGroups,
+					newOnBothChannels: newOnBothChannels,
+					today: today,
+					enforceSingleChannel: enforceSingleChannel)
+			})
 			.ToDictionary(p => p.Key);
 	}
 
@@ -149,7 +169,8 @@ internal static class CrmPlanner
 		OnRecord onRecord,
 		HashSet<GroupKey> keysWithGroups,
 		HashSet<SubClientId> newOnBothChannels,
-		DateOnly today)
+		DateOnly today,
+		bool enforceSingleChannel)
 	{
 		if (plan.Open.Count > 1)
 		{
@@ -173,12 +194,12 @@ internal static class CrmPlanner
 			return HeldBackReason.SubAccountInactive;
 		}
 
-		if (onRecord.ForSub(sub).Any(r => r.Key.ChannelId != plan.Key.ChannelId))
+		if (enforceSingleChannel && onRecord.ForSub(sub).Any(r => r.Key.ChannelId != plan.Key.ChannelId))
 		{
 			return HeldBackReason.OtherProgramOnSubAccount;
 		}
 
-		if (plan.Action == CrmAction.Create && newOnBothChannels.Contains(sub))
+		if (enforceSingleChannel && plan.Action == CrmAction.Create && newOnBothChannels.Contains(sub))
 		{
 			return HeldBackReason.BothProgramsOnNewSubAccount;
 		}
