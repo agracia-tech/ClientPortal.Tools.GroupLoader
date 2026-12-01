@@ -214,7 +214,7 @@ internal static class Program
 		Console.WriteLine($"  not active:             {c.NotActive,6:N0}");
 		Console.WriteLine($"  for our team:           {c.ForOurTeam,6:N0}");
 		Console.WriteLine($"  corrected by us:        {c.Corrected,6:N0}   (inside the counts above)");
-		Console.WriteLine($"Default groups the procedure created for keys not in the file: {c.DefaultGroupsCreated:N0}");
+		Console.WriteLine($"Default groups the procedure created for keys not in the file: {c.DefaultGroupsCreated:N0} (not created: {c.DefaultGroupsNotCreated:N0})");
 
 		var extra = book.ForOurTeam.Count(t => t.ExcelRow is null);
 

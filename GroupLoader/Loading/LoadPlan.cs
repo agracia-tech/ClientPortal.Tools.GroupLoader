@@ -29,11 +29,13 @@ internal sealed record LoadPlan
 	internal static LoadPlan Create(IReadOnlyList<RowReading> readings, IReadOnlyList<ActiveGroup> activeGroups)
 	{
 		var activeByKey = activeGroups.ToLookup(g => g.Key);
+		var keysWithProblems = KeysWithProblems(readings);
 		var upToDate = new HashSet<GroupKey>();
 		var withActiveGroups = new HashSet<GroupKey>();
 		var rowsToSend = new List<GroupLoadRow>();
 
-		foreach (var key in readings.OfType<LoadableRow>().GroupBy(r => r.Group.Key))
+		// A key with a problem on any of its rows is held back whole: none of its rows is sent.
+		foreach (var key in readings.OfType<LoadableRow>().Where(r => !keysWithProblems.ContainsKey(r.Group.Key)).GroupBy(r => r.Group.Key))
 		{
 			var active = activeByKey[key.Key].ToList();
 
@@ -53,6 +55,14 @@ internal sealed record LoadPlan
 
 		return new LoadPlan { RowsToSend = rowsToSend, UpToDateKeys = upToDate, KeysWithActiveGroups = withActiveGroups };
 	}
+
+	/// <summary>Keys with at least one row that has a problem, with the first such row's number.</summary>
+	internal static IReadOnlyDictionary<GroupKey, int> KeysWithProblems(IReadOnlyList<RowReading> readings) =>
+		readings
+			.OfType<ProblemRow>()
+			.Where(r => r.Key.HasValue)
+			.GroupBy(r => r.Key.GetValueOrDefault())
+			.ToDictionary(g => g.Key, g => g.Min(r => r.Source.ExcelRow));
 
 	/// <summary>Names trimmed and compared case-insensitively; every group and every count must match.</summary>
 	private static bool IsUpToDate(IReadOnlyList<GroupLoadRow> fileRows, IReadOnlyList<ActiveGroup> active)

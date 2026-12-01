@@ -59,12 +59,10 @@ internal static class ReadMe
 		if (c.Corrected > 0)
 		{
 			Body(c.Corrected == 1
-				? "1 row had a YH Client Parent # that does not match our records; the Parent Name and the YH Client Sub # did. " +
-					"We used the parent from our records, so nothing is needed from you for it. " +
-					"It is on the 'Corrected by us' tab so the master list can be updated to match."
-				: $"{N(c.Corrected)} rows had a YH Client Parent # that does not match our records; the Parent Name and the YH Client Sub # did. " +
-					"We used the parent from our records, so nothing is needed from you for them. " +
-					"They are on the 'Corrected by us' tab so the master list can be updated to match.");
+				? "1 row had a YH Client Parent # that does not match our records. We used the parent of the YH Client Sub # from our records, " +
+					"so nothing is needed from you for the parent. It is on the 'Corrected by us' tab so the master list can be updated to match."
+				: $"{N(c.Corrected)} rows had a YH Client Parent # that does not match our records. We used the parent of the YH Client Sub # from our records, " +
+					"so nothing is needed from you for the parent. They are on the 'Corrected by us' tab so the master list can be updated to match.");
 		}
 
 		if (c.NotActive > 0)

@@ -64,6 +64,13 @@ internal static class LoadMessages
 		Need = "Please give each group a different name."
 	};
 
+	/// <summary>A good row of a key that another row holds back.</summary>
+	internal static ReviewMessage KeyHeldBack(int problemRow) => new()
+	{
+		Found = $"Another row of this sub-account, LOB and program needs a change first (row {problemRow.ToString(System.Globalization.CultureInfo.InvariantCulture)}).",
+		Need = "No change needed on this row."
+	};
+
 	internal static ReviewMessage InvalidRow { get; } = new()
 	{
 		Found = "This row has a value the system could not accept.",

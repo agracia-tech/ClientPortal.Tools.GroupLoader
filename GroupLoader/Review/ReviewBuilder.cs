@@ -43,6 +43,7 @@ internal static class ReviewBuilder
 		var readingsByKey = inputs.Readings.Where(r => r.Key.HasValue).ToLookup(r => r.Key.GetValueOrDefault());
 		var resultsByKey = inputs.Results.ToLookup(r => r.Key);
 		var sentByKey = inputs.Plan.RowsToSend.ToLookup(r => r.Key);
+		var keysWithProblems = LoadPlan.KeysWithProblems(inputs.Readings);
 		var outcomes = new Dictionary<GroupKey, KeyOutcome>();
 
 		var review = new List<ReviewLine>();
@@ -67,6 +68,12 @@ internal static class ReviewBuilder
 				case ProblemRow problem:
 					var (found, need) = RowProblem.Combine(problem.Problems);
 					review.Add(Line(reading, found, need, inputs));
+					placed.Add((reading, RowPlace.Review));
+					break;
+
+				case LoadableRow held when keysWithProblems.TryGetValue(held.Group.Key, out var problemRow):
+					var heldBack = LoadMessages.KeyHeldBack(problemRow);
+					review.Add(Line(reading, heldBack.Found, heldBack.Need, inputs));
 					placed.Add((reading, RowPlace.Review));
 					break;
 
@@ -114,16 +121,23 @@ internal static class ReviewBuilder
 			}
 		}
 
-		// Keys the procedure answered that are not in the file: the default groups it created, and anything else.
+		// Keys the procedure answered that are not in the file: DefaultCreated / DefaultNotCreated, and anything else.
 		var defaultGroups = 0;
+		var defaultsNotCreated = 0;
 
 		foreach (var answered in resultsByKey.Where(g => !sentByKey.Contains(g.Key)))
 		{
 			foreach (var result in answered)
 			{
-				if (ProcedureVocabulary.IsLoaded(result))
+				if (ProcedureVocabulary.IsOutcome(result, ProcedureVocabulary.DefaultCreated))
 				{
-					defaultGroups += result.GroupsLoaded ?? 0;
+					defaultGroups++;
+					continue;
+				}
+
+				if (ProcedureVocabulary.IsOutcome(result, ProcedureVocabulary.DefaultNotCreated))
+				{
+					defaultsNotCreated++;
 					continue;
 				}
 
@@ -155,7 +169,8 @@ internal static class ReviewBuilder
 			Corrected = corrected.Count,
 			NotActive = notActive.Count,
 			ForOurTeam = team.Count(t => t.ExcelRow is not null),
-			DefaultGroupsCreated = defaultGroups
+			DefaultGroupsCreated = defaultGroups,
+			DefaultGroupsNotCreated = defaultsNotCreated
 		};
 
 		if (counts.Added + counts.UpToDate + counts.Review + counts.NotActive + counts.ForOurTeam != counts.Total || placed.Count != counts.Total)
@@ -190,7 +205,7 @@ internal static class ReviewBuilder
 	{
 		var scopes = new HashSet<(ParentClientId, LobId, ChannelId)>();
 
-		foreach (var result in results.Where(r => ProcedureVocabulary.ListedName(r) == ProcedureVocabulary.DuplicateGroupName))
+		foreach (var result in results.Where(r => ProcedureVocabulary.IsRejectedFor(r, ProcedureVocabulary.DuplicateGroupName)))
 		{
 			if (reference.FindClient(result.Key.SubClientId.Value)?.ParentId is int parent && parent > 0)
 			{
@@ -269,7 +284,7 @@ internal static class ReviewBuilder
 
 		var result = results[0];
 
-		if (ProcedureVocabulary.IsLoaded(result))
+		if (ProcedureVocabulary.IsOutcome(result, ProcedureVocabulary.Loaded))
 		{
 			return new KeyOutcome.Loaded();
 		}
@@ -278,7 +293,12 @@ internal static class ReviewBuilder
 		var program = inputs.Reference.ProgramName(key.ChannelId);
 		var unexplained = new KeyOutcome.ForTeam { Text = LoadMessages.Unexplained(result.Outcome, result.Reason) };
 
-		switch (ProcedureVocabulary.ListedName(result))
+		if (!ProcedureVocabulary.IsOutcome(result, ProcedureVocabulary.Rejected))
+		{
+			return unexplained;
+		}
+
+		switch (result.Reason?.Trim())
 		{
 			case ProcedureVocabulary.NoOpenRow:
 				return Business(inputs.OnRecord.HasAny(key.SubClientId)

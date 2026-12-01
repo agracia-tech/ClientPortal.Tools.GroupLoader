@@ -256,7 +256,7 @@ internal sealed partial class YhcoreDatabase
 			FROM crm.ClientGroup AS g
 			JOIN #GroupLoaderKeys AS k ON k.ClientID = g.ClientID AND k.LOBID = g.LOBID AND k.ChannelId = g.ChannelId
 			LEFT JOIN crm.ClientGroupLifeCount AS glc
-				ON glc.ClientGroupID = g.ClientGroupID AND {string.Format(ActiveToday, "glc")}
+				ON glc.GroupID = g.GroupID AND {string.Format(ActiveToday, "glc")}
 			WHERE {string.Format(ActiveToday, "g")};
 			""";
 

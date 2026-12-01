@@ -76,8 +76,11 @@ internal sealed record ReviewCounts
 	/// <summary>Master-list rows on "For our team" (lines for keys not in the file are not rows and are not counted).</summary>
 	public required int ForOurTeam { get; init; }
 
-	/// <summary>Groups the procedure created for keys that are not in the file.</summary>
+	/// <summary>Keys not in the file the procedure answered DefaultCreated for.</summary>
 	public required int DefaultGroupsCreated { get; init; }
+
+	/// <summary>Keys not in the file the procedure answered DefaultNotCreated for.</summary>
+	public required int DefaultGroupsNotCreated { get; init; }
 }
 
 /// <summary>Everything the review workbook shows.</summary>
