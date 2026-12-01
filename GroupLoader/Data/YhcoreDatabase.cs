@@ -9,8 +9,16 @@ namespace GroupLoader.Data;
 /// Every read and the one write against yhcore. One open connection, an explicit command timeout on every
 /// command, no retries. Every value is read through <see cref="ColumnReader"/>.
 /// </summary>
-internal sealed partial class YhcoreDatabase(SqlConnection connection, TimeSpan commandTimeout)
+internal sealed partial class YhcoreDatabase(SqlConnection connection, TimeSpan readTimeout, TimeSpan loadTimeout)
 {
+	/// <summary>The connection, for the other part of this class (primary-constructor parameters are visible only here).</summary>
+	private SqlConnection Connection => connection;
+
+	/// <summary>The load's own timeout: one call that may write many rows.</summary>
+	private int LoadTimeoutSeconds => (int)loadTimeout.TotalSeconds;
+
+	private int ReadTimeoutSeconds => (int)readTimeout.TotalSeconds;
+
 	/* ---- catalogs ------------------------------------------------------------------------------ */
 
 	internal async Task<IReadOnlyList<Lob>> ReadActiveLobsAsync(CancellationToken cancellationToken)
@@ -89,7 +97,7 @@ internal sealed partial class YhcoreDatabase(SqlConnection connection, TimeSpan 
 		var command = connection.CreateCommand();
 		command.CommandText = sql;
 		command.CommandType = commandType;
-		command.CommandTimeout = (int)commandTimeout.TotalSeconds;
+		command.CommandTimeout = ReadTimeoutSeconds;
 
 		if (transaction is not null)
 		{
