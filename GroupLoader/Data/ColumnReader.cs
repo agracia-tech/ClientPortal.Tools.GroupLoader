@@ -68,7 +68,7 @@ internal sealed class ColumnReader
 		null => null,
 		DateTime dateTime => DateOnly.FromDateTime(dateTime),
 		DateOnly date => date,
-		var other => throw new InvalidCastException($"{_source}.{column} holds {other} ({other.GetType().Name}), not a date.")
+		object other => throw new InvalidCastException($"{_source}.{column} holds {other} ({other.GetType().Name}), not a date.")
 	};
 
 	internal bool Boolean(string column) => Required(column) is bool value

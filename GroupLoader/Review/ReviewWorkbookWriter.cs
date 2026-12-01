@@ -59,7 +59,7 @@ internal static class ReviewWorkbookWriter
 			addedColumns: 3,
 			widths: [10, .. SourceWidths, 50, 50, 45],
 			livesColumn: LivesColumn,
-			rows: book.RowsToReview.Select(l => Source(l.Source).Concat([l.Found, l.Need, l.OnRecord]).ToArray()).ToList());
+			rows: book.RowsToReview.Select(l => Source(l.Source).Concat(new object?[] { l.Found, l.Need, l.OnRecord }).ToArray()).ToList());
 
 		WriteTable(
 			sheet: workbook.AddWorksheet(CorrectedSheet),
