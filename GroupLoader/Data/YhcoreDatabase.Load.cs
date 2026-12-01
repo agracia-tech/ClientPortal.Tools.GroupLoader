@@ -32,6 +32,9 @@ internal sealed record SiblingGroup
 
 internal sealed partial class YhcoreDatabase
 {
+	/// <summary>The open transaction, if any; every command and bulk copy enlists in it.</summary>
+	private SqlTransaction? _transaction;
+
 	internal const string AllowedServer = "sql-yh-dev-eus-01";
 	internal const string AllowedDatabase = "yhcore_latest";
 
@@ -161,20 +164,20 @@ internal sealed partial class YhcoreDatabase
 			cancellationToken: cancellationToken);
 	}
 
-	internal async Task<IReadOnlyList<ProcedureParameter>> ReadProcedureParametersAsync(CancellationToken cancellationToken)
+	internal async Task<IReadOnlyList<ProcedureParameter>> ReadProcedureParametersAsync(string procedure, CancellationToken cancellationToken)
 	{
 		const string sql = """
 			SELECT p.name AS ParameterName, SCHEMA_NAME(ty.schema_id) AS TypeSchema, ty.name AS TypeName,
 				ty.is_table_type AS IsTableType, p.max_length AS MaxLength
 			FROM sys.parameters AS p
 			JOIN sys.types AS ty ON ty.user_type_id = p.user_type_id
-			WHERE p.object_id = OBJECT_ID(N'crm.usp_LoadClientGroups')
+			WHERE p.object_id = OBJECT_ID(@Procedure)
 			ORDER BY p.parameter_id;
 			""";
 
 		return await ReadAsync(
 			sql: sql,
-			source: "sys.parameters of crm.usp_LoadClientGroups",
+			source: $"sys.parameters of {procedure}",
 			columns: ["ParameterName", "TypeSchema", "TypeName", "IsTableType", "MaxLength"],
 			map: c => new ProcedureParameter
 			{
@@ -184,7 +187,8 @@ internal sealed partial class YhcoreDatabase
 				IsTableType = c.Boolean("IsTableType"),
 				MaxLength = c.Int32("MaxLength")
 			},
-			cancellationToken: cancellationToken);
+			cancellationToken: cancellationToken,
+			parameters: p => p.Add(new SqlParameter("@Procedure", SqlDbType.NVarChar, 256) { Value = procedure }));
 	}
 
 	/* ---- what is on record -------------------------------------------------------------------- */
@@ -224,20 +228,48 @@ internal sealed partial class YhcoreDatabase
 		return await ReadAsync(
 			sql: sql,
 			source: "crm.LifeCounts",
-			columns: ["LivesID", "ClientID", "LOBID", "ChannelId", "LifeCount", "DateActivated"],
-			map: c => new LifeCountOnRecord
-			{
-				LivesId = c.Int32("LivesID"),
-				Key = new GroupKey(
-					SubClientId: new SubClientId(c.Int32("ClientID")),
-					LobId: new LobId(c.Int32("LOBID")),
-					ChannelId: new ChannelId(c.Int32("ChannelId"))),
-				LifeCount = c.Int64("LifeCount"),
-				DateActivated = c.Date("DateActivated")
-			},
+			columns: LifeCountColumns,
+			map: MapLifeCount,
 			cancellationToken: cancellationToken,
 			parameters: p => p.Add(DateParameter("@Today", today)));
 	}
+
+	/// <summary>The key's crm.LifeCounts rows open today: the check after a CRM change.</summary>
+	internal async Task<IReadOnlyList<LifeCountOnRecord>> ReadOpenLifeCountsForKeyAsync(GroupKey key, DateOnly today, CancellationToken cancellationToken)
+	{
+		var sql = $"""
+			SELECT lc.LivesID, lc.ClientID, lc.LOBID, lc.ChannelId, lc.LifeCount, lc.DateActivated
+			FROM crm.LifeCounts AS lc
+			WHERE lc.ClientID = @ClientID AND lc.LOBID = @LOBID AND lc.ChannelId = @ChannelId AND {string.Format(ActiveToday, "lc")};
+			""";
+
+		return await ReadAsync(
+			sql: sql,
+			source: "crm.LifeCounts",
+			columns: LifeCountColumns,
+			map: MapLifeCount,
+			cancellationToken: cancellationToken,
+			parameters: p =>
+			{
+				p.Add(new SqlParameter("@ClientID", SqlDbType.Int) { Value = key.SubClientId.Value });
+				p.Add(new SqlParameter("@LOBID", SqlDbType.Int) { Value = key.LobId.Value });
+				p.Add(new SqlParameter("@ChannelId", SqlDbType.Int) { Value = key.ChannelId.Value });
+				p.Add(DateParameter("@Today", today));
+			});
+	}
+
+	private static readonly string[] LifeCountColumns = ["LivesID", "ClientID", "LOBID", "ChannelId", "LifeCount", "DateActivated"];
+
+	private static LifeCountOnRecord MapLifeCount(ColumnReader c) => new()
+	{
+		LivesId = c.Int32("LivesID"),
+		Key = new GroupKey(
+			SubClientId: new SubClientId(c.Int32("ClientID")),
+			LobId: new LobId(c.Int32("LOBID")),
+			ChannelId: new ChannelId(c.Int32("ChannelId"))),
+		LifeCount = c.Int64("LifeCount"),
+		DateActivated = c.Date("DateActivated")
+	};
 
 	/// <summary>Groups active today for the given keys, each with its open count (null when none is open).</summary>
 	internal async Task<IReadOnlyList<ActiveGroup>> ReadActiveGroupsAsync(
@@ -346,14 +378,13 @@ internal sealed partial class YhcoreDatabase
 	/* ---- the load ------------------------------------------------------------------------------ */
 
 	/// <summary>
-	/// The one call to crm.usp_LoadClientGroups. With <paramref name="dryRun"/> it runs inside a transaction that
-	/// is rolled back after the result set is read, so nothing is saved.
+	/// The one call to crm.usp_LoadClientGroups, inside the open transaction when there is one (a dry run's outer
+	/// transaction).
 	/// </summary>
 	internal async Task<IReadOnlyList<LoadResultRow>> LoadAsync(
 		IReadOnlyList<SqlDataRecord> rows,
 		SqlParameter loadedBy,
 		DateOnly? effectiveDate,
-		bool dryRun,
 		CancellationToken cancellationToken)
 	{
 		if (rows.Count == 0)
@@ -361,46 +392,146 @@ internal sealed partial class YhcoreDatabase
 			throw new InvalidOperationException("The load was called with no rows; SqlClient cannot send an empty table-valued parameter.");
 		}
 
-		var transaction = dryRun ? (SqlTransaction)await Connection.BeginTransactionAsync(cancellationToken) : null;
+		await using var command = Command(ProcedureShape.ProcedureName, CommandType.StoredProcedure);
+		command.CommandTimeout = LoadTimeoutSeconds;
+		command.Parameters.Add(new SqlParameter("@Rows", SqlDbType.Structured) { TypeName = TableTypeShape.TypeName, Value = rows });
+		command.Parameters.Add(loadedBy);
+		command.Parameters.Add(new SqlParameter("@EffectiveDate", SqlDbType.Date)
+		{
+			Value = effectiveDate is { } date ? (object)date.ToDateTime(TimeOnly.MinValue) : DBNull.Value
+		});
+
+		await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+		var results = await LoadResultReader.ReadAllAsync(reader, cancellationToken);
+
+		// Drain any further result sets so an error the procedure raises after its result set surfaces here.
+		while (await reader.NextResultAsync(cancellationToken))
+		{
+		}
+
+		return results;
+	}
+
+	/* ---- the CRM changes ---------------------------------------------------------------------- */
+
+	/// <summary>EXEC crm.usp_LifeCounts_Deactivate @LivesID, @DeactivatedAt, @User; expects its one row back for that LivesID.</summary>
+	internal async Task DeactivateAsync(int livesId, DateOnly deactivatedAt, string user, CancellationToken cancellationToken)
+	{
+		await using var command = Command(CrmProcedures.Deactivate, CommandType.StoredProcedure);
+		command.CommandTimeout = LoadTimeoutSeconds;
+		command.Parameters.Add(new SqlParameter("@LivesID", SqlDbType.Int) { Value = livesId });
+		command.Parameters.Add(new SqlParameter("@DeactivatedAt", SqlDbType.DateTime) { Value = deactivatedAt.ToDateTime(TimeOnly.MinValue) });
+		command.Parameters.Add(new SqlParameter("@User", SqlDbType.NVarChar, CrmProcedures.UserMaxLength) { Value = user });
+
+		await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+		var rows = await CrmResultReader.ReadDeactivateAsync(reader, cancellationToken);
+
+		while (await reader.NextResultAsync(cancellationToken))
+		{
+		}
+
+		if (rows.Count != 1 || rows[0].LivesId != livesId)
+		{
+			throw new InvalidOperationException(
+				$"{CrmProcedures.Deactivate} for LivesID {livesId} returned {rows.Count} rows{(rows.Count == 1 ? $" for LivesID {rows[0].LivesId}" : string.Empty)}, not its one row.");
+		}
+	}
+
+	/// <summary>
+	/// EXEC crm.usp_LifeCounts_Insert with @AggID NULL (the sub-account keeps its current upstream partner) and
+	/// @DateDeactivated NULL; returns the new LivesID.
+	/// </summary>
+	internal async Task<int> InsertAsync(GroupKey key, int lifeCount, DateOnly dateActivated, string user, CancellationToken cancellationToken)
+	{
+		await using var command = Command(CrmProcedures.Insert, CommandType.StoredProcedure);
+		command.CommandTimeout = LoadTimeoutSeconds;
+		command.Parameters.Add(new SqlParameter("@ClientID", SqlDbType.Int) { Value = key.SubClientId.Value });
+		command.Parameters.Add(new SqlParameter("@AggID", SqlDbType.Int) { Value = DBNull.Value });
+		command.Parameters.Add(new SqlParameter("@LOBID", SqlDbType.Int) { Value = key.LobId.Value });
+		command.Parameters.Add(new SqlParameter("@ChannelID", SqlDbType.Int) { Value = key.ChannelId.Value });
+		command.Parameters.Add(new SqlParameter("@LifeCount", SqlDbType.Int) { Value = lifeCount });
+		command.Parameters.Add(new SqlParameter("@DateActivated", SqlDbType.DateTime) { Value = dateActivated.ToDateTime(TimeOnly.MinValue) });
+		command.Parameters.Add(new SqlParameter("@DateDeactivated", SqlDbType.DateTime) { Value = DBNull.Value });
+		command.Parameters.Add(new SqlParameter("@User", SqlDbType.NVarChar, CrmProcedures.UserMaxLength) { Value = user });
+
+		await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+		var rows = await CrmResultReader.ReadInsertAsync(reader, cancellationToken);
+
+		while (await reader.NextResultAsync(cancellationToken))
+		{
+		}
+
+		return rows.Count == 1
+			? rows[0]
+			: throw new InvalidOperationException($"{CrmProcedures.Insert} returned {rows.Count} rows, not the one row with the new LivesID.");
+	}
+
+	/* ---- transactions -------------------------------------------------------------------------- */
+
+	/// <summary>True while a transaction is open on this connection (it may have been rolled back by the server).</summary>
+	internal bool InTransaction => _transaction is not null;
+
+	/// <summary>
+	/// True while the open transaction is still alive. A procedure that calls ROLLBACK ends the caller's
+	/// transaction too; SqlClient then reports the transaction as having no connection.
+	/// </summary>
+	internal bool TransactionAlive => _transaction?.Connection is not null;
+
+	internal async Task BeginTransactionAsync(CancellationToken cancellationToken)
+	{
+		if (_transaction is not null)
+		{
+			throw new InvalidOperationException("A transaction is already open on this connection; this is a bug.");
+		}
+
+		_transaction = (SqlTransaction)await Connection.BeginTransactionAsync(cancellationToken);
+	}
+
+	internal async Task CommitAsync(CancellationToken cancellationToken)
+	{
+		var transaction = _transaction ?? throw new InvalidOperationException("No transaction is open; this is a bug.");
+		await transaction.CommitAsync(cancellationToken);
+		_transaction = null;
+		await transaction.DisposeAsync();
+	}
+
+	/// <summary>Rolls back the open transaction, unless the server already did. Never cancellable: a rollback must happen.</summary>
+	internal async Task RollbackAsync()
+	{
+		var transaction = _transaction;
+
+		if (transaction is null)
+		{
+			return;
+		}
+
+		_transaction = null;
 
 		try
 		{
-			await using var command = Command(ProcedureShape.ProcedureName, transaction, CommandType.StoredProcedure);
-			command.CommandTimeout = LoadTimeoutSeconds;
-			command.Parameters.Add(new SqlParameter("@Rows", SqlDbType.Structured) { TypeName = TableTypeShape.TypeName, Value = rows });
-			command.Parameters.Add(loadedBy);
-			command.Parameters.Add(new SqlParameter("@EffectiveDate", SqlDbType.Date)
+			if (transaction.Connection is not null)
 			{
-				Value = effectiveDate is { } date ? (object)date.ToDateTime(TimeOnly.MinValue) : DBNull.Value
-			});
-
-			IReadOnlyList<LoadResultRow> results;
-
-			await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
-			{
-				results = await LoadResultReader.ReadAllAsync(reader, cancellationToken);
-
-				// Drain any further result sets so an error the procedure raises after its result set surfaces here.
-				while (await reader.NextResultAsync(cancellationToken))
-				{
-				}
-			}
-
-			if (transaction is not null)
-			{
-				// Not cancellable: a dry run must always roll back.
 				await transaction.RollbackAsync(CancellationToken.None);
 			}
-
-			return results;
 		}
 		finally
 		{
-			if (transaction is not null)
-			{
-				await transaction.DisposeAsync();
-			}
+			await transaction.DisposeAsync();
 		}
+	}
+
+	/// <summary>A savepoint inside the open transaction (a dry run's key).</summary>
+	internal async Task SaveAsync(string savepoint, CancellationToken cancellationToken)
+	{
+		var transaction = _transaction ?? throw new InvalidOperationException("No transaction is open; this is a bug.");
+		await transaction.SaveAsync(savepoint, cancellationToken);
+	}
+
+	/// <summary>Rolls the open transaction back to a savepoint; the transaction stays open.</summary>
+	internal async Task RollbackToAsync(string savepoint)
+	{
+		var transaction = _transaction ?? throw new InvalidOperationException("No transaction is open; this is a bug.");
+		await transaction.RollbackAsync(savepoint, CancellationToken.None);
 	}
 
 	/* ---- plumbing ------------------------------------------------------------------------------ */
@@ -412,11 +543,12 @@ internal sealed partial class YhcoreDatabase
 			await command.ExecuteNonQueryAsync(cancellationToken);
 		}
 
-		using var bulkCopy = new SqlBulkCopy(Connection)
-		{
-			DestinationTableName = tableName,
-			BulkCopyTimeout = ReadTimeoutSeconds
-		};
+		// Inside an open transaction SqlBulkCopy must be given it, or SqlClient refuses the copy.
+		using var bulkCopy = _transaction is { } transaction
+			? new SqlBulkCopy(Connection, SqlBulkCopyOptions.Default, transaction)
+			: new SqlBulkCopy(Connection);
+		bulkCopy.DestinationTableName = tableName;
+		bulkCopy.BulkCopyTimeout = ReadTimeoutSeconds;
 
 		foreach (DataColumn column in rows.Columns)
 		{

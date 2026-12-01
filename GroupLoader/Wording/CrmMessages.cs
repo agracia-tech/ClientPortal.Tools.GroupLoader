@@ -40,6 +40,10 @@ internal static class CrmMessages
 
 	internal static string ChangedAfterApproval => "The CRM or the list changed after approval; run --plan again.";
 
+	/// <summary>Not in the agreed list: an approved line that names no key needing a change today.</summary>
+	internal static string UnmatchedApprovedLine(int approvedRow) =>
+		$"Line {approvedRow.ToString(System.Globalization.CultureInfo.InvariantCulture)} of the approved file matches no line to update today. {ChangedAfterApproval}";
+
 	internal static string Refused(string serverMessage) => $"The CRM refused the change: {serverMessage}";
 
 	internal static string CheckFailed(long listTotal) =>

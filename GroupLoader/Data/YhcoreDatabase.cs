@@ -93,16 +93,20 @@ internal sealed partial class YhcoreDatabase(SqlConnection connection, TimeSpan 
 
 	/* ---- plumbing ------------------------------------------------------------------------------ */
 
-	private SqlCommand Command(string sql, SqlTransaction? transaction = null, CommandType commandType = CommandType.Text)
+	/// <summary>
+	/// A command on the connection, enlisted in the open transaction when there is one: SqlClient refuses a
+	/// command without it while a transaction is open, so every command goes through here.
+	/// </summary>
+	private SqlCommand Command(string sql, CommandType commandType = CommandType.Text)
 	{
 		var command = connection.CreateCommand();
 		command.CommandText = sql;
 		command.CommandType = commandType;
 		command.CommandTimeout = ReadTimeoutSeconds;
 
-		if (transaction is not null)
+		if (_transaction is not null)
 		{
-			command.Transaction = transaction;
+			command.Transaction = _transaction;
 		}
 
 		return command;

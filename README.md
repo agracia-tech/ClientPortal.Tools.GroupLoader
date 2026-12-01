@@ -1,12 +1,18 @@
 # GroupLoader
 
-Dev-only console tool. When the business sends the master client list back, one command:
+Dev-only console tool. The master client list is the source for the new breakdown by sub-account and group.
 
-1. loads every row that is right into **dev** yhcore through `crm.usp_LoadClientGroups`, and
-2. writes a review workbook, in plain words, listing the rows that could not be loaded, why, and what to change.
+- **`--plan`** (default; writes nothing to the database) reads the list and the CRM and writes two workbooks:
+  - `<input> - Rows to Review.xlsx`: problems inside the list only, for the business.
+  - `<input> - CRM Lives to Update.xlsx`: every sub-account / LOB / program whose CRM lives must change to equal
+    the list total, for the business to approve.
+- **`--apply --approved <file>`** recomputes the plan, applies the approved CRM changes (one transaction per key:
+  `crm.usp_LifeCounts_Deactivate`, then `crm.usp_LifeCounts_Insert`), loads the groups through
+  `crm.usp_LoadClientGroups`, and writes the review workbook again with the results. A line is applied only when
+  its numbers still equal the recomputed plan.
 
-It refuses to run against anything other than `sql-yh-dev-eus-01` / `yhcore_latest`. It never writes to
-`crm.LifeCounts` or `dbo.Clients`.
+It refuses to run against anything other than `sql-yh-dev-eus-01` / `yhcore_latest`. "Today" is
+`dbo.GetEasternDate()`, read once at start. It never writes to `dbo.Clients`.
 
 ## Set up once
 
@@ -20,23 +26,21 @@ dotnet user-secrets set "ConnectionStrings:yhcore" "Server=<server>;Database=yhc
 ## Run
 
 ```bash
-cd GroupLoader
-dotnet run -- --file "<path to master list.xlsx>" [--effective-date yyyy-MM-dd] [--dry-run] [--out "<path>"]
+dotnet run -- --file "<master list.xlsx>" [--out "<review workbook.xlsx>"]
+```
+
+```bash
+dotnet run -- --file "<master list.xlsx>" --apply --approved "<approval workbook returned>" [--effective-date yyyy-MM-dd] [--dry-run] [--out "<path>"]
 ```
 
 | Option | Meaning |
 |---|---|
 | `--file` | The master client list (first worksheet; columns found by header text). Required. |
-| `--effective-date` | Needed when a sub-account/LOB/program already has groups. |
-| `--dry-run` | Runs the load inside a transaction that is rolled back; the workbook says nothing was saved. |
+| `--plan` | The default: the two workbooks, nothing written to the database. |
+| `--apply` | Apply the approved CRM changes and load the groups. Needs `--approved`. |
+| `--approved` | The approval workbook the business sent back; deleted rows are not applied. |
+| `--effective-date` | Needed when a key to load already has groups. |
+| `--dry-run` | Apply only: everything inside one transaction that is rolled back; the workbook says nothing was saved. |
 | `--out` | Review workbook path. Default: `<input name> - Rows to Review.xlsx` next to the input. |
 
 Exit code 0 when the run finished, 1 when it stopped (the console says why).
-
-## Workbook tabs
-
-- **Read me**: the counts and what is asked of the business.
-- **Rows to review**: the business's own columns plus *What we found*, *What we need from you*, *What we have on record*.
-- **Corrected by us**: rows whose YH Client Parent # we replaced with the parent on record.
-- **Not active**: rows with 0 lives, treated as turned off.
-- **For our team**: only when the load returned something the business cannot fix.
