@@ -17,7 +17,6 @@ internal sealed record ReviewMessage
 /// </summary>
 internal static class LoadMessages
 {
-
 	internal static ReviewMessage DuplicateWithinSubAccount(string groupName) => new()
 	{
 		Found = $"More than one group in this sub-account is named '{groupName}'.",

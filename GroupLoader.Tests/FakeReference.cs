@@ -1,4 +1,5 @@
 using GroupLoader.Domain;
+using GroupLoader.Loading;
 using GroupLoader.Reference;
 
 namespace GroupLoader.Tests;
@@ -7,7 +8,8 @@ namespace GroupLoader.Tests;
 /// Catalogs and clients for tests, built in memory; nothing comes from a database.
 /// </summary>
 /// <remarks>
-/// Two parents: Acme Health (100) with sub-accounts 101 and 102; Beta Care (200) with sub-account 201.
+/// Two parents: Acme Health (100) with sub-accounts 101, 102, 103 (not active) and 104; Beta Care (200) with
+/// sub-account 201.
 /// Active LOBs: Commercial, Exchange, Medicaid, Medicare, Self-Funded; "Comm" is an import-map spelling of
 /// Commercial. Channels MX (10) and RX (20).
 /// </remarks>
@@ -25,6 +27,8 @@ internal static class FakeReference
 	internal const int AcmeHealth = 100;
 	internal const int AcmeEast = 101;
 	internal const int AcmeWest = 102;
+	internal const int AcmeInactive = 103;
+	internal const int AcmeSouth = 104;
 	internal const int BetaCare = 200;
 	internal const int BetaNorth = 201;
 
@@ -50,13 +54,26 @@ internal static class FakeReference
 		},
 		clients:
 		[
-			new Client { ClientId = AcmeHealth, Name = "Acme Health", ParentId = 0 },
-			new Client { ClientId = AcmeEast, Name = "Acme Health East", ParentId = AcmeHealth },
-			new Client { ClientId = AcmeWest, Name = "Acme Health West", ParentId = AcmeHealth },
-			new Client { ClientId = BetaCare, Name = "Beta Care", ParentId = 0 },
-			new Client { ClientId = BetaNorth, Name = "Beta Care North", ParentId = BetaCare }
+			new Client { ClientId = AcmeHealth, Name = "Acme Health", ParentId = 0, IsActive = true },
+			new Client { ClientId = AcmeEast, Name = "Acme Health East", ParentId = AcmeHealth, IsActive = true },
+			new Client { ClientId = AcmeWest, Name = "Acme Health West", ParentId = AcmeHealth, IsActive = true },
+			new Client { ClientId = AcmeInactive, Name = "Acme Health Closed", ParentId = AcmeHealth, IsActive = false },
+			new Client { ClientId = AcmeSouth, Name = "Acme Health South", ParentId = AcmeHealth, IsActive = true },
+			new Client { ClientId = BetaCare, Name = "Beta Care", ParentId = 0, IsActive = true },
+			new Client { ClientId = BetaNorth, Name = "Beta Care North", ParentId = BetaCare, IsActive = true }
 		],
 		groupNameMaxLength: groupNameMaxLength);
 
+	internal static readonly DateOnly Today = new(2026, 11, 30);
+
 	internal static GroupKey Key(int sub, LobId lob, ChannelId channel) => new(new SubClientId(sub), lob, channel);
+
+	/// <summary>A crm.LifeCounts row open today; it started a month ago unless the test says otherwise.</summary>
+	internal static LifeCountOnRecord Open(GroupKey key, long lives, int livesId = 1, DateOnly? since = null) => new()
+	{
+		LivesId = livesId,
+		Key = key,
+		LifeCount = lives,
+		DateActivated = since ?? Today.AddDays(-30)
+	};
 }

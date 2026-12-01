@@ -15,7 +15,7 @@ internal abstract record RowReading
 	/// <summary>Set when the Sub # is a sub-account and the LOB and program resolve.</summary>
 	public required GroupKey? Key { get; init; }
 
-	/// <summary>Set when the Sub # is a sub-account; drives "What we have on record".</summary>
+	/// <summary>Set when the Sub # is a sub-account.</summary>
 	public required SubClientId? SubAccount { get; init; }
 
 	/// <summary>Set when the file's YH Client Parent # is not the sub-account's parent on record.</summary>
