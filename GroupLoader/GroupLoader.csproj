@@ -1,0 +1,32 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+	<!-- Dev tool: loads the master client list's groups into dev yhcore through crm.usp_LoadClientGroups and
+	     writes the review workbook for the business.
+
+	     Package versions: Microsoft.Data.SqlClient and Microsoft.Data.SqlClient.Extensions.Azure match
+	     AdminPortal's ClientsContractManagement.API (devops-develop). Since SqlClient 7.0 the
+	     "Active Directory Default" connection-string mode lives in the Extensions.Azure package. -->
+
+	<PropertyGroup>
+		<OutputType>Exe</OutputType>
+		<RootNamespace>GroupLoader</RootNamespace>
+		<UserSecretsId>47b2b28c-bc12-48c4-bfa5-ec3c589fd686</UserSecretsId>
+	</PropertyGroup>
+
+	<ItemGroup>
+		<PackageReference Include="ClosedXML" Version="0.105.1" />
+		<PackageReference Include="Microsoft.Data.SqlClient" Version="7.1.1" />
+		<PackageReference Include="Microsoft.Data.SqlClient.Extensions.Azure" Version="7.1.1" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.Json" Version="10.0.13" />
+		<PackageReference Include="Microsoft.Extensions.Configuration.UserSecrets" Version="10.0.13" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<None Update="appsettings.json" CopyToOutputDirectory="PreserveNewest" />
+	</ItemGroup>
+
+	<ItemGroup>
+		<InternalsVisibleTo Include="GroupLoader.Tests" />
+	</ItemGroup>
+
+</Project>
