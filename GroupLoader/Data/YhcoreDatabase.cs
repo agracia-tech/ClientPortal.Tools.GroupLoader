@@ -73,19 +73,20 @@ internal sealed partial class YhcoreDatabase(SqlConnection connection, TimeSpan 
 	internal async Task<IReadOnlyList<Client>> ReadClientsAsync(CancellationToken cancellationToken)
 	{
 		const string sql = """
-			SELECT c.ClientID, c.ClientName, c.ParentID
+			SELECT c.ClientID, c.ClientName, c.ParentID, c.IsActive
 			FROM dbo.Clients AS c;
 			""";
 
 		return await ReadAsync(
 			sql: sql,
 			source: "dbo.Clients",
-			columns: ["ClientID", "ClientName", "ParentID"],
+			columns: ["ClientID", "ClientName", "ParentID", "IsActive"],
 			map: c => new Client
 			{
 				ClientId = c.Int32("ClientID"),
 				Name = c.NullableText("ClientName") ?? string.Empty,
-				ParentId = c.NullableInt32("ParentID")
+				ParentId = c.NullableInt32("ParentID"),
+				IsActive = c.IsOne("IsActive")
 			},
 			cancellationToken: cancellationToken);
 	}

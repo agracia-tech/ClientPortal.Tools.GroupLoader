@@ -6,6 +6,7 @@ using GroupLoader.Loading;
 using GroupLoader.Parsing;
 using GroupLoader.Reference;
 using GroupLoader.Review;
+using GroupLoader.Wording;
 using Microsoft.Data.SqlClient;
 using Microsoft.Extensions.Configuration;
 
@@ -32,7 +33,7 @@ internal static class Program
 
 		try
 		{
-			await RunAsync(args, TimeProvider.System, cancellation.Token);
+			await RunAsync(args, cancellation.Token);
 			return 0;
 		}
 		catch (StopRunException stop)
@@ -55,11 +56,10 @@ internal static class Program
 		}
 	}
 
-	private static async Task RunAsync(IReadOnlyList<string> args, TimeProvider timeProvider, CancellationToken cancellationToken)
+	private static async Task RunAsync(IReadOnlyList<string> args, CancellationToken cancellationToken)
 	{
 		var options = RunOptions.Parse(args);
 		var (connectionString, channelAliases) = ReadConfiguration();
-		var today = DateOnly.FromDateTime(timeProvider.GetLocalNow().DateTime);
 
 		var masterList = MasterListReader.Read(options.InputPath);
 		Console.WriteLine($"Master list: {options.InputPath} (sheet '{masterList.SheetName}', header on row {masterList.HeaderRow}, {masterList.Rows.Count} rows)");
@@ -79,6 +79,7 @@ internal static class Program
 		var identity = await database.ReadIdentityAsync(cancellationToken);
 		YhcoreDatabase.Guard(identity);
 		Console.WriteLine($"Server: {identity.ServerName} / {identity.DatabaseName} (as {identity.LoginName})");
+		var today = await database.ReadTodayAsync(cancellationToken);
 
 		// 2. The shapes the tool depends on, before any row is read or sent.
 		await database.CheckSchemaAsync(cancellationToken);
@@ -99,8 +100,20 @@ internal static class Program
 		var subs = readings.Select(r => r.SubAccount).OfType<SubClientId>().ToHashSet();
 		var onRecord = OnRecord.Create(await database.ReadOpenLifeCountsAsync(subs, today, cancellationToken));
 
-		var loadKeys = readings.OfType<LoadableRow>().Select(r => r.Group.Key).ToHashSet();
-		var plan = LoadPlan.Create(readings, await database.ReadActiveGroupsAsync(loadKeys, today, cancellationToken));
+		var allKeys = readings.Where(r => r.Key.HasValue).Select(r => r.Key.GetValueOrDefault()).ToHashSet();
+		var activeGroups = await database.ReadActiveGroupsAsync(allKeys, today, cancellationToken);
+		var crmPlan = CrmPlanner.Create(readings, reference, onRecord, activeGroups, today);
+
+		// Until the CRM changes are applied (next phase), only keys whose CRM lives already equal the list are loaded.
+		var teamByKey = crmPlan.Values
+			.Where(p => p.HeldBack is not null || p.NeedsApproval)
+			.ToDictionary(
+				p => p.Key,
+				p => p.HeldBack is not null
+					? CrmMessages.HeldBack(p, reference, onRecord, today)
+					: "The lives in the CRM must be updated first.");
+		var allowed = crmPlan.Values.Where(p => p.HeldBack is null && p.Action == CrmAction.NoChange).Select(p => p.Key).ToHashSet();
+		var plan = LoadPlan.Create(readings, activeGroups, allowed);
 
 		if (plan.KeysWithActiveGroups.Count > 0 && options.EffectiveDate is null)
 		{
@@ -130,10 +143,12 @@ internal static class Program
 		// 5. The workbook.
 		var book = ReviewBuilder.Build(new ReviewInputs
 		{
+			Mode = RunMode.Apply,
 			Readings = readings,
 			Reference = reference,
-			OnRecord = onRecord,
 			Plan = plan,
+			TeamByKey = teamByKey,
+			ExtraTeamLines = [],
 			Results = results,
 			SiblingGroups = siblings,
 			EffectiveDate = options.EffectiveDate,

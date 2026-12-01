@@ -37,6 +37,12 @@ internal static class ReadMe
 			Body($"Thank you for the master client list. {N(c.Added)} of its {Rows(c.Total)} {(c.Added == 1 ? "was" : "were")} added.");
 		}
 
+		if (c.Ready > 0)
+		{
+			Body($"Thank you for the master client list. {N(c.Ready)} of its {Rows(c.Total)} {(c.Ready == 1 ? "is" : "are")} ready to be added. " +
+				$"We add {(c.Ready == 1 ? "it" : "them")} once you approve the lives to update in the CRM (the separate 'CRM Lives to Update' file).");
+		}
+
 		if (c.UpToDate > 0)
 		{
 			Body(c.UpToDate == 1
@@ -49,11 +55,10 @@ internal static class ReadMe
 			var parents = c.Parents == 1 ? "1 parent organization" : $"{N(c.Parents)} parent organizations";
 
 			Body(c.Review == 1
-				? $"1 row (across {parents}) could not be added yet. It is on the next tab, with your own columns, plus three columns on the right:"
-				: $"{N(c.Review)} rows (across {parents}) could not be added yet. They are on the next tab, with your own columns, plus three columns on the right:");
+				? $"1 row (across {parents}) could not be added yet. It is on the next tab, with your own columns, plus two columns on the right:"
+				: $"{N(c.Review)} rows (across {parents}) could not be added yet. They are on the next tab, with your own columns, plus two columns on the right:");
 			Indented("What we found: why the row could not be added.");
 			Indented("What we need from you: the change that fixes it.");
-			Indented("What we have on record: the lives we currently hold for that sub-account, to compare.");
 		}
 
 		if (c.Corrected > 0)
@@ -68,19 +73,16 @@ internal static class ReadMe
 		if (c.NotActive > 0)
 		{
 			Body(c.NotActive == 1
-				? "1 row has 0 lives and nothing in our records says otherwise. We understand 0 lives as a group that was turned off " +
+				? "1 row has 0 lives. We understand 0 lives as a group that was turned off " +
 					"(its last known count, when there is one, is in your Notes column), so no group was created for it and nothing is needed. " +
-					"It is on the 'Not active' tab so you can see it; if it is active, please give its lives. " +
-					"Rows with 0 lives where we still have lives on record are on 'Rows to review', with a question."
-				: $"{N(c.NotActive)} rows have 0 lives and nothing in our records says otherwise. We understand 0 lives as a group that was turned off " +
+					"It is on the 'Not active' tab so you can see it; if it is active, please give its lives."
+				: $"{N(c.NotActive)} rows have 0 lives. We understand 0 lives as a group that was turned off " +
 					"(its last known count, when there is one, is in your Notes column), so no group was created for them and nothing is needed. " +
-					"They are on the 'Not active' tab so you can see them; if any of them is active, please give its lives. " +
-					"Rows with 0 lives where we still have lives on record are on 'Rows to review', with a question.");
+					"They are on the 'Not active' tab so you can see them; if any of them is active, please give its lives.");
 		}
 
 		Body("Please make the changes in the master list itself and send the whole file back. Rows that are already in the system are left as they are.");
-		Body("Two rules every sub-account must meet: each group has its own name, and the groups' lives add up to the lives we have on record " +
-			"for that sub-account, line of business and program.");
+		Body("One rule every sub-account must meet: each of its groups has its own name.");
 		Body($"Checked on {Counts.LongDate(book.CheckedOn)}.");
 
 		if (book.DryRun)

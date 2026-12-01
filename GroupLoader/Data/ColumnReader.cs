@@ -75,6 +75,17 @@ internal sealed class ColumnReader
 		? value
 		: throw new InvalidCastException($"{_source}.{column} is not a bit.");
 
+	/// <summary>True only when the value is 1 (a bit or a whole number); NULL and every other value are false.</summary>
+	internal bool IsOne(string column) => Value(column) switch
+	{
+		null => false,
+		bool flag => flag,
+		object other => ToInt64(other, $"{_source}.{column}") == 1
+	};
+
+	internal DateOnly Date(string column) =>
+		NullableDate(column) ?? throw new InvalidOperationException($"{_source}.{column} is NULL where a date is required.");
+
 	private object Required(string column) =>
 		Value(column) ?? throw new InvalidOperationException($"{_source}.{column} is NULL where a value is required.");
 

@@ -12,45 +12,11 @@ internal sealed record ReviewMessage
 
 /// <summary>
 /// Messages about a whole key (sub-account + LOB + program); the same text goes on every row of the key. The words
-/// are the agreed ones. {LOB} / {Program} reads "Medicare / Medical".
+/// are the agreed ones. {LOB} / {Program} reads "Medicare / Medical". None of them compares the list with the CRM:
+/// the list is the source, and a difference with the CRM is a CRM change, not a problem for the business.
 /// </summary>
 internal static class LoadMessages
 {
-	internal static ReviewMessage TurnedOffOne(long onFile, string lob, string program) => new()
-	{
-		Found = $"This group is marked as turned off (0 lives), but we still have {Counts.Lives(onFile)} on record for this sub-account in {lob} / {program}.",
-		Need = "Please tell us whether the group is still active (and how many lives it has), or whether the lives on record should be closed."
-	};
-
-	internal static ReviewMessage TurnedOffSeveral(long onFile, string lob, string program) => new()
-	{
-		Found = $"All the groups for this sub-account in {lob} / {program} are marked as turned off (0 lives), but we still have {Counts.Lives(onFile)} on record.",
-		Need = "Please tell us whether the groups are still active (and how many lives each one has), or whether the lives on record should be closed."
-	};
-
-	internal static ReviewMessage NoOpenRowElsewhere(SubClientId sub, string lob, string program) => new()
-	{
-		Found = $"Sub-account {sub.Text} exists and has lives recorded, but not in {lob} / {program}.",
-		Need = "Please confirm the correct LOB and YH Program for this group (see what we have on record)."
-	};
-
-	internal static ReviewMessage NoOpenRowAnywhere(SubClientId sub) => new()
-	{
-		Found = $"Sub-account {sub.Text} exists, but no lives are recorded for it in any LOB or YH Program.",
-		Need = "Please confirm the YH Client Sub # is the right one. If the account is not active, set its lives to 0. If it is active, the lives need to be recorded for it before this group can be added."
-	};
-
-	internal static ReviewMessage DoesNotReconcileOne(long lives, long onFile, string lob, string program) => new()
-	{
-		Found = $"This group has {Counts.Lives(lives)}. We have {Counts.Lives(onFile)} on record for this sub-account in {lob} / {program}.",
-		Need = "Please confirm which number is correct."
-	};
-
-	internal static ReviewMessage DoesNotReconcileSeveral(long sum, long onFile, string lob, string program) => new()
-	{
-		Found = $"The groups for this sub-account in {lob} / {program} add up to {Counts.Lives(sum)}. We have {Counts.Lives(onFile)} on record.",
-		Need = "Please confirm the correct number of lives for each group. Together they must equal the sub-account's total."
-	};
 
 	internal static ReviewMessage DuplicateWithinSubAccount(string groupName) => new()
 	{

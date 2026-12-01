@@ -7,18 +7,28 @@ using GroupLoader.Wording;
 
 namespace GroupLoader.Review;
 
-/// <summary>Everything the review is built from. No database: the reads happened before.</summary>
+/// <summary>Everything the review is built from. No database: the reads and writes happened before.</summary>
 internal sealed record ReviewInputs
 {
+	public required RunMode Mode { get; init; }
+
 	public required IReadOnlyList<RowReading> Readings { get; init; }
 
 	public required ReferenceData Reference { get; init; }
 
-	public required OnRecord OnRecord { get; init; }
-
+	/// <summary>
+	/// The groups sent (apply) or ready to send (plan), and the keys already up to date. Keys held back, not
+	/// approved, or whose CRM change failed are not in it.
+	/// </summary>
 	public required LoadPlan Plan { get; init; }
 
-	/// <summary>The procedure's result set; empty when nothing was sent.</summary>
+	/// <summary>Keys that go to "For our team" whole, with the reason in plain words.</summary>
+	public required IReadOnlyDictionary<GroupKey, string> TeamByKey { get; init; }
+
+	/// <summary>"For our team" lines that belong to no master-list row (an approved line that matches nothing).</summary>
+	public required IReadOnlyList<TeamLine> ExtraTeamLines { get; init; }
+
+	/// <summary>The procedure's result set; empty in plan mode and when nothing was sent.</summary>
 	public required IReadOnlyList<LoadResultRow> Results { get; init; }
 
 	/// <summary>Groups under other sub-accounts of the same parents, for the duplicate-name message.</summary>
@@ -31,7 +41,10 @@ internal sealed record ReviewInputs
 	public required bool DryRun { get; init; }
 }
 
-/// <summary>Places every master-list row in exactly one tab and words what the business needs to do.</summary>
+/// <summary>
+/// Places every master-list row in exactly one tab and words what the business needs to do. The business only
+/// sees problems inside the list itself; nothing here compares the list with the CRM.
+/// </summary>
 internal static class ReviewBuilder
 {
 	internal const string NotActiveMarkedNa = "Marked NA with 0 lives: treated as not active. No group was created and nothing is needed.";
@@ -40,7 +53,6 @@ internal static class ReviewBuilder
 	internal static ReviewBook Build(ReviewInputs inputs)
 	{
 		var reference = inputs.Reference;
-		var readingsByKey = inputs.Readings.Where(r => r.Key.HasValue).ToLookup(r => r.Key.GetValueOrDefault());
 		var resultsByKey = inputs.Results.ToLookup(r => r.Key);
 		var sentByKey = inputs.Plan.RowsToSend.ToLookup(r => r.Key);
 		var keysWithProblems = LoadPlan.KeysWithProblems(inputs.Readings);
@@ -48,16 +60,39 @@ internal static class ReviewBuilder
 
 		var review = new List<ReviewLine>();
 		var notActive = new List<NotActiveLine>();
-		var team = new List<TeamLine>();
+		var team = new List<TeamLine>(inputs.ExtraTeamLines);
 		var placed = new List<(RowReading Reading, RowPlace Place)>();
+
+		void ToTeam(RowReading reading, string text)
+		{
+			team.Add(new TeamLine
+			{
+				ExcelRow = reading.Source.ExcelRow,
+				SubNumber = reading.Source.SubNumber.Text,
+				Lob = reading.Source.Lob.Text,
+				Program = reading.Source.Program.Text,
+				WhatHappened = text
+			});
+			placed.Add((reading, RowPlace.ForOurTeam));
+		}
+
+		void ToReview(RowReading reading, string found, string need)
+		{
+			review.Add(new ReviewLine { Source = reading.Source, Found = found, Need = need });
+			placed.Add((reading, RowPlace.Review));
+		}
 
 		foreach (var reading in inputs.Readings)
 		{
 			switch (reading)
 			{
-				case TurnedOffRow off when TurnedOffMessage(off, readingsByKey, inputs.OnRecord, reference) is { } message:
-					review.Add(Line(reading, message.Found, message.Need, inputs));
-					placed.Add((reading, RowPlace.Review));
+				case ProblemRow problem:
+					var (found, need) = RowProblem.Combine(problem.Problems);
+					ToReview(reading, found, need);
+					break;
+
+				case TurnedOffRow { Key: GroupKey offKey } when !keysWithProblems.ContainsKey(offKey) && inputs.TeamByKey.TryGetValue(offKey, out var offText):
+					ToTeam(reading, offText);
 					break;
 
 				case TurnedOffRow off:
@@ -65,23 +100,24 @@ internal static class ReviewBuilder
 					placed.Add((reading, RowPlace.NotActive));
 					break;
 
-				case ProblemRow problem:
-					var (found, need) = RowProblem.Combine(problem.Problems);
-					review.Add(Line(reading, found, need, inputs));
-					placed.Add((reading, RowPlace.Review));
-					break;
-
 				case LoadableRow held when keysWithProblems.TryGetValue(held.Group.Key, out var problemRow):
 					var heldBack = LoadMessages.KeyHeldBack(problemRow);
-					review.Add(Line(reading, heldBack.Found, heldBack.Need, inputs));
-					placed.Add((reading, RowPlace.Review));
+					ToReview(reading, heldBack.Found, heldBack.Need);
 					break;
 
-				case LoadableRow loadable when inputs.Plan.UpToDateKeys.Contains(loadable.Group.Key):
+				case LoadableRow forTeam when inputs.TeamByKey.TryGetValue(forTeam.Group.Key, out var teamText):
+					ToTeam(reading, teamText);
+					break;
+
+				case LoadableRow upToDate when inputs.Plan.UpToDateKeys.Contains(upToDate.Group.Key):
 					placed.Add((reading, RowPlace.UpToDate));
 					break;
 
-				case LoadableRow loadable:
+				case LoadableRow ready when inputs.Mode == RunMode.Plan && sentByKey.Contains(ready.Group.Key):
+					placed.Add((reading, RowPlace.Ready));
+					break;
+
+				case LoadableRow loadable when inputs.Mode == RunMode.Apply && sentByKey.Contains(loadable.Group.Key):
 					var key = loadable.Group.Key;
 
 					if (!outcomes.TryGetValue(key, out var outcome))
@@ -96,19 +132,10 @@ internal static class ReviewBuilder
 							placed.Add((reading, RowPlace.Added));
 							break;
 						case KeyOutcome.ForBusiness business:
-							review.Add(Line(reading, business.Message.Found, business.Message.Need, inputs));
-							placed.Add((reading, RowPlace.Review));
+							ToReview(reading, business.Message.Found, business.Message.Need);
 							break;
-						case KeyOutcome.ForTeam forTeam:
-							team.Add(new TeamLine
-							{
-								ExcelRow = reading.Source.ExcelRow,
-								SubNumber = reading.Source.SubNumber.Text,
-								Lob = reading.Source.Lob.Text,
-								Program = reading.Source.Program.Text,
-								WhatHappened = forTeam.Text
-							});
-							placed.Add((reading, RowPlace.ForOurTeam));
+						case KeyOutcome.ForTeam teamOutcome:
+							ToTeam(reading, teamOutcome.Text);
 							break;
 						default:
 							throw new InvalidOperationException($"Row {reading.Source.ExcelRow} has no outcome; this is a bug.");
@@ -117,7 +144,8 @@ internal static class ReviewBuilder
 					break;
 
 				default:
-					throw new InvalidOperationException($"Row {reading.Source.ExcelRow} is a {reading.GetType().Name}, which the review does not place; this is a bug.");
+					throw new InvalidOperationException(
+						$"Row {reading.Source.ExcelRow} is a {reading.GetType().Name} that is neither sent, held back nor up to date; this is a bug.");
 			}
 		}
 
@@ -141,14 +169,13 @@ internal static class ReviewBuilder
 					continue;
 				}
 
-				var outcome = Interpret(answered.Key, [], [result], inputs);
 				team.Add(new TeamLine
 				{
 					ExcelRow = null,
 					SubNumber = answered.Key.SubClientId.Text,
 					Lob = reference.LobName(answered.Key.LobId),
 					Program = reference.ProgramName(answered.Key.ChannelId),
-					WhatHappened = outcome is KeyOutcome.ForTeam forTeam ? forTeam.Text : LoadMessages.Unexplained(result.Outcome, result.Reason)
+					WhatHappened = LoadMessages.Unexplained(result.Outcome, result.Reason)
 				});
 			}
 		}
@@ -164,6 +191,7 @@ internal static class ReviewBuilder
 			Total = inputs.Readings.Count,
 			Added = placed.Count(p => p.Place == RowPlace.Added),
 			UpToDate = placed.Count(p => p.Place == RowPlace.UpToDate),
+			Ready = placed.Count(p => p.Place == RowPlace.Ready),
 			Review = review.Count,
 			Parents = review.Select(l => l.Source.ParentName.Trimmed).Distinct(StringComparer.OrdinalIgnoreCase).Count(),
 			Corrected = corrected.Count,
@@ -173,15 +201,17 @@ internal static class ReviewBuilder
 			DefaultGroupsNotCreated = defaultsNotCreated
 		};
 
-		if (counts.Added + counts.UpToDate + counts.Review + counts.NotActive + counts.ForOurTeam != counts.Total || placed.Count != counts.Total)
+		if (counts.Added + counts.UpToDate + counts.Ready + counts.Review + counts.NotActive + counts.ForOurTeam != counts.Total ||
+			placed.Count != counts.Total)
 		{
 			throw new StopRunException(
-				$"The counts do not add up: added {counts.Added} + up to date {counts.UpToDate} + to review {counts.Review} + not active {counts.NotActive} " +
-				$"+ for our team {counts.ForOurTeam} is not {counts.Total} rows. This is a bug in the tool; the workbook was not written.");
+				$"The counts do not add up: added {counts.Added} + up to date {counts.UpToDate} + ready {counts.Ready} + to review {counts.Review} " +
+				$"+ not active {counts.NotActive} + for our team {counts.ForOurTeam} is not {counts.Total} rows. This is a bug in the tool; the workbook was not written.");
 		}
 
 		return new ReviewBook
 		{
+			Mode = inputs.Mode,
 			RowsToReview = review
 				.OrderBy(l => l.Source.ParentName.Trimmed, StringComparer.OrdinalIgnoreCase)
 				.ThenBy(l => l.Source.SubNumber.IsEmpty)
@@ -198,7 +228,7 @@ internal static class ReviewBuilder
 		};
 	}
 
-	/// <summary>The parent, LOB and program of every key the procedure answered DuplicateGroupName for.</summary>
+	/// <summary>The parent, LOB and program of every key the procedure rejected as DuplicateGroupName.</summary>
 	internal static IReadOnlyCollection<(ParentClientId Parent, LobId LobId, ChannelId ChannelId)> SiblingScopes(
 		IReadOnlyList<LoadResultRow> results,
 		ReferenceData reference)
@@ -214,39 +244,6 @@ internal static class ReviewBuilder
 		}
 
 		return scopes;
-	}
-
-	/* ---- turned off --------------------------------------------------------------------------- */
-
-	/// <summary>
-	/// The question for a turned-off row whose key is all 0 lives while lives are still open on record; null when
-	/// the row is simply not active. A row with another problem is only ever not active.
-	/// </summary>
-	private static ReviewMessage? TurnedOffMessage(
-		TurnedOffRow row,
-		ILookup<GroupKey, RowReading> readingsByKey,
-		OnRecord onRecord,
-		ReferenceData reference)
-	{
-		if (row.HasOtherProblems || row.Key is not GroupKey key)
-		{
-			return null;
-		}
-
-		var keyRows = readingsByKey[key].ToList();
-
-		if (!keyRows.All(r => r is TurnedOffRow) || onRecord.ForKey(key) is not long onFile || onFile <= 0)
-		{
-			return null;
-		}
-
-		var lob = reference.LobName(key.LobId);
-		var program = reference.ProgramName(key.ChannelId);
-		var asked = keyRows.Count(r => r is TurnedOffRow { HasOtherProblems: false });
-
-		return asked == 1
-			? LoadMessages.TurnedOffOne(onFile, lob, program)
-			: LoadMessages.TurnedOffSeveral(onFile, lob, program);
 	}
 
 	/* ---- the procedure's answer --------------------------------------------------------------- */
@@ -266,6 +263,11 @@ internal static class ReviewBuilder
 		}
 	}
 
+	/// <summary>
+	/// Loaded is loaded. Rejected for a list problem (a repeated group name, an invalid value) goes to the business;
+	/// any other Rejected reason, and any other Outcome, goes to our team, with the raw Outcome / Reason when the tool
+	/// has no text for it.
+	/// </summary>
 	private static KeyOutcome Interpret(
 		GroupKey key,
 		IReadOnlyList<GroupLoadRow> sentRows,
@@ -289,8 +291,6 @@ internal static class ReviewBuilder
 			return new KeyOutcome.Loaded();
 		}
 
-		var lob = inputs.Reference.LobName(key.LobId);
-		var program = inputs.Reference.ProgramName(key.ChannelId);
 		var unexplained = new KeyOutcome.ForTeam { Text = LoadMessages.Unexplained(result.Outcome, result.Reason) };
 
 		if (!ProcedureVocabulary.IsOutcome(result, ProcedureVocabulary.Rejected))
@@ -298,19 +298,11 @@ internal static class ReviewBuilder
 			return unexplained;
 		}
 
+		var lob = inputs.Reference.LobName(key.LobId);
+		var program = inputs.Reference.ProgramName(key.ChannelId);
+
 		switch (result.Reason?.Trim())
 		{
-			case ProcedureVocabulary.NoOpenRow:
-				return Business(inputs.OnRecord.HasAny(key.SubClientId)
-					? LoadMessages.NoOpenRowElsewhere(key.SubClientId, lob, program)
-					: LoadMessages.NoOpenRowAnywhere(key.SubClientId));
-
-			case ProcedureVocabulary.DoesNotReconcile when sentRows.Count > 0:
-				var onFile = result.OnFileCount ?? inputs.OnRecord.ForKey(key) ?? 0;
-				return Business(sentRows.Count == 1
-					? LoadMessages.DoesNotReconcileOne(sentRows[0].LifeCount, onFile, lob, program)
-					: LoadMessages.DoesNotReconcileSeveral(sentRows.Sum(r => (long)r.LifeCount), onFile, lob, program));
-
 			case ProcedureVocabulary.DuplicateGroupName:
 				var repeated = sentRows
 					.GroupBy(r => r.GroupName.Trim(), StringComparer.OrdinalIgnoreCase)
@@ -338,6 +330,7 @@ internal static class ReviewBuilder
 				return new KeyOutcome.ForTeam { Text = LoadMessages.EffectiveDateNotAfterCurrentCounts(inputs.EffectiveDate, result.StartDate) };
 
 			default:
+				// NoOpenRow and DoesNotReconcile included: once the CRM holds the list total they are not a list problem.
 				return unexplained;
 		}
 	}
@@ -382,16 +375,6 @@ internal static class ReviewBuilder
 		return onRecord.Count > 0 ? onRecord.MinBy(s => s.Value) : null;
 	}
 
-	/* ---- lines -------------------------------------------------------------------------------- */
-
-	private static ReviewLine Line(RowReading reading, string found, string need, ReviewInputs inputs) => new()
-	{
-		Source = reading.Source,
-		Found = found,
-		Need = need,
-		OnRecord = reading.SubAccount is { } sub ? inputs.OnRecord.Describe(sub, inputs.Reference) : string.Empty
-	};
-
 	private static string CorrectionText(ParentCorrection correction, RowPlace place)
 	{
 		var text = $"YH Client Parent # {correction.FileValue} corrected to {correction.Parent.Text} ({correction.ParentName}), " +
@@ -400,6 +383,7 @@ internal static class ReviewBuilder
 		return text + place switch
 		{
 			RowPlace.Added => " The group was added.",
+			RowPlace.Ready => " The group is ready to be added.",
 			RowPlace.Review => " The row still needs a change; see 'Rows to review'.",
 			RowPlace.UpToDate => " The group was already in the system as it is, so nothing changed.",
 			RowPlace.ForOurTeam => " Nothing else is needed from you for this row.",

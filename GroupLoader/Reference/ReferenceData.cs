@@ -34,6 +34,9 @@ internal sealed record Client
 	public required string Name { get; init; }
 
 	public required int? ParentId { get; init; }
+
+	/// <summary>dbo.Clients.IsActive is 1. The CRM refuses a new life count for a client that is not active.</summary>
+	public required bool IsActive { get; init; }
 }
 
 /// <summary>A program as the business writes it (Medical, Pharmacy) and the channel it resolves to.</summary>

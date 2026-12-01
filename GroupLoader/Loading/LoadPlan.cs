@@ -26,7 +26,10 @@ internal sealed record LoadPlan
 	/// <summary>Keys to send that already have active groups: replacing them needs --effective-date.</summary>
 	public required IReadOnlySet<GroupKey> KeysWithActiveGroups { get; init; }
 
-	internal static LoadPlan Create(IReadOnlyList<RowReading> readings, IReadOnlyList<ActiveGroup> activeGroups)
+	/// <param name="readings">Every row.</param>
+	/// <param name="activeGroups">Groups active today for the keys.</param>
+	/// <param name="allowedKeys">The keys that may be sent: no list problem, not held back, and their CRM lives in place.</param>
+	internal static LoadPlan Create(IReadOnlyList<RowReading> readings, IReadOnlyList<ActiveGroup> activeGroups, IReadOnlySet<GroupKey> allowedKeys)
 	{
 		var activeByKey = activeGroups.ToLookup(g => g.Key);
 		var keysWithProblems = KeysWithProblems(readings);
@@ -35,7 +38,10 @@ internal sealed record LoadPlan
 		var rowsToSend = new List<GroupLoadRow>();
 
 		// A key with a problem on any of its rows is held back whole: none of its rows is sent.
-		foreach (var key in readings.OfType<LoadableRow>().Where(r => !keysWithProblems.ContainsKey(r.Group.Key)).GroupBy(r => r.Group.Key))
+		foreach (var key in readings
+			.OfType<LoadableRow>()
+			.Where(r => !keysWithProblems.ContainsKey(r.Group.Key) && allowedKeys.Contains(r.Group.Key))
+			.GroupBy(r => r.Group.Key))
 		{
 			var active = activeByKey[key.Key].ToList();
 

@@ -7,6 +7,10 @@ internal enum RowPlace
 {
 	Added,
 	UpToDate,
+
+	/// <summary>Plan mode only: nothing wrong on the list; added once the CRM lives are approved and updated.</summary>
+	Ready,
+
 	Review,
 	NotActive,
 	ForOurTeam
@@ -20,9 +24,6 @@ internal sealed record ReviewLine
 	public required string Found { get; init; }
 
 	public required string Need { get; init; }
-
-	/// <summary>Empty when the Sub # is not a sub-account.</summary>
-	public required string OnRecord { get; init; }
 }
 
 /// <summary>A row on "Corrected by us".</summary>
@@ -55,7 +56,7 @@ internal sealed record TeamLine
 	public required string WhatHappened { get; init; }
 }
 
-/// <summary>Row counts. Added + UpToDate + Review + NotActive + ForOurTeam = Total; Corrected rows are inside those.</summary>
+/// <summary>Row counts. Added + UpToDate + Ready + Review + NotActive + ForOurTeam = Total; Corrected rows are inside those.</summary>
 internal sealed record ReviewCounts
 {
 	public required int Total { get; init; }
@@ -63,6 +64,9 @@ internal sealed record ReviewCounts
 	public required int Added { get; init; }
 
 	public required int UpToDate { get; init; }
+
+	/// <summary>Plan mode only.</summary>
+	public required int Ready { get; init; }
 
 	public required int Review { get; init; }
 
@@ -83,9 +87,18 @@ internal sealed record ReviewCounts
 	public required int DefaultGroupsNotCreated { get; init; }
 }
 
+/// <summary>--plan writes nothing to the database; --apply changes the approved CRM lives and loads the groups.</summary>
+internal enum RunMode
+{
+	Plan,
+	Apply
+}
+
 /// <summary>Everything the review workbook shows.</summary>
 internal sealed record ReviewBook
 {
+	public required RunMode Mode { get; init; }
+
 	public required IReadOnlyList<ReviewLine> RowsToReview { get; init; }
 
 	public required IReadOnlyList<CorrectedLine> Corrected { get; init; }

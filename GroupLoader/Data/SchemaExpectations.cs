@@ -12,7 +12,7 @@ internal static class SchemaExpectations
 		["dbo.LOB"] = ["LOBID", "LineOfBusiness", "isActive", "DateDeactivated"],
 		["dbo.LOB_Import_Map"] = ["SourceLOBName", "LOBID", "IsActive"],
 		["crm.Channels"] = ["ChannelId", "Channel", "DateDeactivated"],
-		["dbo.Clients"] = ["ClientID", "ClientName", "ParentID"],
+		["dbo.Clients"] = ["ClientID", "ClientName", "ParentID", "IsActive"],
 		["crm.LifeCounts"] = ["LivesID", "ClientID", "LOBID", "ChannelId", "LifeCount", "DateActivated", "DateDeactivated"],
 		["crm.ClientGroup"] = ["GroupID", "ClientID", "LOBID", "ChannelId", "GroupName", "DateActivated", "DateDeactivated"],
 		["crm.ClientGroupLifeCount"] = ["GroupID", "LifeCount", "DateActivated", "DateDeactivated"]

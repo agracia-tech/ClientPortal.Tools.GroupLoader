@@ -58,6 +58,19 @@ internal sealed partial class YhcoreDatabase
 		return rows.Single();
 	}
 
+	/// <summary>Today, as yhcore counts it: dbo.GetEasternDate(), read once at start and used everywhere.</summary>
+	internal async Task<DateOnly> ReadTodayAsync(CancellationToken cancellationToken)
+	{
+		var rows = await ReadAsync(
+			sql: "SELECT dbo.GetEasternDate() AS Today;",
+			source: "dbo.GetEasternDate()",
+			columns: ["Today"],
+			map: c => c.Date("Today"),
+			cancellationToken: cancellationToken);
+
+		return rows.Single();
+	}
+
 	/// <summary>Stops unless the connection is dev yhcore. Nothing has been written when this runs.</summary>
 	internal static void Guard(ServerIdentity identity)
 	{
@@ -202,7 +215,7 @@ internal sealed partial class YhcoreDatabase
 			cancellationToken: cancellationToken);
 
 		var sql = $"""
-			SELECT lc.ClientID, lc.LOBID, lc.ChannelId, lc.LifeCount
+			SELECT lc.LivesID, lc.ClientID, lc.LOBID, lc.ChannelId, lc.LifeCount, lc.DateActivated
 			FROM crm.LifeCounts AS lc
 			JOIN #GroupLoaderSubs AS s ON s.ClientID = lc.ClientID
 			WHERE {string.Format(ActiveToday, "lc")};
@@ -211,14 +224,16 @@ internal sealed partial class YhcoreDatabase
 		return await ReadAsync(
 			sql: sql,
 			source: "crm.LifeCounts",
-			columns: ["ClientID", "LOBID", "ChannelId", "LifeCount"],
+			columns: ["LivesID", "ClientID", "LOBID", "ChannelId", "LifeCount", "DateActivated"],
 			map: c => new LifeCountOnRecord
 			{
+				LivesId = c.Int32("LivesID"),
 				Key = new GroupKey(
 					SubClientId: new SubClientId(c.Int32("ClientID")),
 					LobId: new LobId(c.Int32("LOBID")),
 					ChannelId: new ChannelId(c.Int32("ChannelId"))),
-				LifeCount = c.Int64("LifeCount")
+				LifeCount = c.Int64("LifeCount"),
+				DateActivated = c.Date("DateActivated")
 			},
 			cancellationToken: cancellationToken,
 			parameters: p => p.Add(DateParameter("@Today", today)));
