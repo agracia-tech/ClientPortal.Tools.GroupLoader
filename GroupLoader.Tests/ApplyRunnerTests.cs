@@ -34,7 +34,7 @@ public sealed class ApplyRunnerTests
 			approved: [West, East],
 			everGrouped: [East]);
 
-		var log = run.Outcome.Log;
+		var log = run.Outcome.Log.ToList();
 		var lastStep1 = log.FindLastIndex(l => l.StartsWith("step 1", StringComparison.Ordinal));
 		var step2 = log.FindIndex(l => l.StartsWith("step 2", StringComparison.Ordinal));
 		var firstStep3 = log.FindIndex(l => l.StartsWith("step 3", StringComparison.Ordinal));
