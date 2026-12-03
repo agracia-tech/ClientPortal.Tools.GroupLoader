@@ -174,7 +174,15 @@ internal static class RowParser
 				SubAccount = subAccount,
 				Correction = correction,
 				MarkedNa = IsNa(row.SubNumber) || IsNa(row.RebatePartner),
-				HasOtherProblems = problems.Count > 0
+				HasOtherProblems = problems.Count > 0,
+				ZeroLivesGroup = problems.Count == 0 && key is GroupKey zeroKey
+					? GroupLoadRow.Create(
+						key: zeroKey,
+						groupName: row.GroupName.Text,
+						lifeCount: 0,
+						groupNameMaxLength: reference.GroupNameMaxLength,
+						excelRow: row.ExcelRow)
+					: null
 			};
 		}
 
@@ -198,7 +206,12 @@ internal static class RowParser
 			Key = loadKey,
 			SubAccount = subAccount,
 			Correction = correction,
-			Group = GroupLoadRow.Create(loadKey, row.GroupName.Text, livesCount, reference.GroupNameMaxLength)
+			Group = GroupLoadRow.Create(
+				key: loadKey,
+				groupName: row.GroupName.Text,
+				lifeCount: livesCount,
+				groupNameMaxLength: reference.GroupNameMaxLength,
+				excelRow: row.ExcelRow)
 		};
 	}
 

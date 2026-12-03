@@ -222,6 +222,7 @@ internal static class Program
 				readings: context.Readings,
 				activeGroups: context.ActiveGroups,
 				allowedKeys: ready,
+				zeroLivesKeys: new HashSet<GroupKey>(),
 				upToDateCandidates: noChange),
 			TeamByKey = context.HeldBack,
 			ExtraTeamLines = [],
@@ -274,6 +275,7 @@ internal static class Program
 			readings: context.Readings,
 			activeGroups: context.ActiveGroups,
 			allowedKeys: noChange.Concat(match.Approved).ToHashSet(),
+			zeroLivesKeys: approved.Where(p => p.Action == CrmAction.SetZero).Select(p => p.Key).ToHashSet(),
 			upToDateCandidates: noChange);
 
 		Console.WriteLine(

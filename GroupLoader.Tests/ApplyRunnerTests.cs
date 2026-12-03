@@ -140,6 +140,45 @@ public sealed class ApplyRunnerTests
 		Assert.Contains(West, run.Outcome.CrmApplied);
 	}
 
+	/* ---- set to 0 keeps the groups with 0 lives ---------------------------------------------- */
+
+	[Fact]
+	public async Task A_set_to_0_key_sends_its_rows_with_0_lives_and_keeps_the_groups()
+	{
+		var run = await Run(
+			rows: [Row(excelRow: 2, sub: AcmeEast, groupName: "A", lives: 0), Row(excelRow: 3, sub: AcmeEast, groupName: "B", lives: 0)],
+			open: [Open(East, 30, livesId: 7)],
+			approved: [East],
+			everGrouped: [East]);
+
+		Assert.Equal(new[] { "begin", "deactivate 7", "insert 101 0", "load 101", "commit" }, run.Database.Calls);
+		var sent = Assert.Single(run.Database.Loads);
+		Assert.Equal(new[] { ("A", 0), ("B", 0) }, sent.Select(r => (r.GroupName, r.LifeCount)));
+
+		var book = Review(run);
+		Assert.Equal(2, book.NotActive.Count);
+		Assert.All(book.NotActive, l => Assert.Equal(
+			"0 lives: turned off. The group is kept with 0 lives and the lives in the CRM were set to 0.", l.HowTreated));
+	}
+
+	[Fact]
+	public async Task The_repeated_name_check_covers_the_0_lives_rows_of_a_set_to_0_key()
+	{
+		var run = await Run(
+			rows: [Row(excelRow: 2, sub: AcmeEast, groupName: "Retail", lives: 0), Row(excelRow: 3, sub: AcmeEast, groupName: " retail ", lives: 0)],
+			open: [Open(East, 30, livesId: 7)],
+			approved: [East],
+			everGrouped: [East],
+			answer: rows => [ReviewBuilderTests.Answer(East, "Rejected", "DuplicateGroupName")]);
+
+		Assert.Equal("rollback", run.Database.Calls[^1]);
+
+		var book = Review(run);
+		Assert.Equal(2, book.RowsToReview.Count);
+		Assert.All(book.RowsToReview, l => Assert.Equal("More than one group in this sub-account is named 'Retail'.", l.Found));
+		Assert.Empty(book.NotActive);
+	}
+
 	/* ---- helpers ------------------------------------------------------------------------------ */
 
 	internal sealed record Ran
@@ -183,6 +222,7 @@ public sealed class ApplyRunnerTests
 			readings: readings,
 			activeGroups: active ?? Array.Empty<ActiveGroup>(),
 			allowedKeys: noChange.Concat(approvedSet).ToHashSet(),
+			zeroLivesKeys: approvedSet.Where(k => crmPlan[k].Action == CrmAction.SetZero).ToHashSet(),
 			upToDateCandidates: noChange);
 
 		var database = new FakeApplyDatabase();

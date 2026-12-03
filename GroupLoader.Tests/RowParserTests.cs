@@ -206,6 +206,25 @@ public sealed class RowParserTests
 	}
 
 	[Fact]
+	public void A_clean_zero_lives_row_carries_its_group_with_0_lives()
+	{
+		var row = Assert.IsType<TurnedOffRow>(Parse(Row(excelRow: 9, groupName: " Group A ", lives: 0)));
+		var group = Assert.IsType<GroupLoader.Domain.GroupLoadRow>(row.ZeroLivesGroup);
+
+		Assert.Equal("Group A", group.GroupName);
+		Assert.Equal(0, group.LifeCount);
+		Assert.Equal(9, group.ExcelRow);
+	}
+
+	[Fact]
+	public void A_zero_lives_row_with_another_problem_carries_no_group()
+	{
+		var row = Assert.IsType<TurnedOffRow>(Parse(Row(groupName: Blank, lives: 0)));
+
+		Assert.Null(row.ZeroLivesGroup);
+	}
+
+	[Fact]
 	public void Zero_lives_with_another_problem_is_still_turned_off()
 	{
 		var row = Assert.IsType<TurnedOffRow>(Parse(Row(lob: Blank, lives: 0)));

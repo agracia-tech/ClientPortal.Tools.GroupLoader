@@ -26,6 +26,10 @@ internal sealed record LoadPlan
 	/// <param name="readings">Every row.</param>
 	/// <param name="activeGroups">Groups active today for the keys.</param>
 	/// <param name="allowedKeys">The keys that may be sent: no list problem, not held back, and their CRM lives in place.</param>
+	/// <param name="zeroLivesKeys">
+	/// The SetZero keys being applied: their turned-off rows are sent with LifeCount 0, so the groups are kept with
+	/// 0 lives and add up to the CRM's 0.
+	/// </param>
 	/// <param name="upToDateCandidates">
 	/// The keys skipped when their active groups already equal the list (names trimmed, compared case-insensitively,
 	/// same counts): the NoChange keys. Any other allowed key is sent whatever its groups.
@@ -34,6 +38,7 @@ internal sealed record LoadPlan
 		IReadOnlyList<RowReading> readings,
 		IReadOnlyList<ActiveGroup> activeGroups,
 		IReadOnlySet<GroupKey> allowedKeys,
+		IReadOnlySet<GroupKey> zeroLivesKeys,
 		IReadOnlySet<GroupKey> upToDateCandidates)
 	{
 		var activeByKey = activeGroups.ToLookup(g => g.Key);
@@ -57,6 +62,14 @@ internal sealed record LoadPlan
 
 			rowsToSend.AddRange(rows);
 		}
+
+		// SetZero keys: every row has 0 lives. A turned-off row with another problem (a repeat, no group name ...) is
+		// not sent; it stays "Not active".
+		rowsToSend.AddRange(readings
+			.OfType<TurnedOffRow>()
+			.Select(r => r.ZeroLivesGroup)
+			.OfType<GroupLoadRow>()
+			.Where(g => zeroLivesKeys.Contains(g.Key) && allowedKeys.Contains(g.Key) && !keysWithProblems.ContainsKey(g.Key)));
 
 		return new LoadPlan { RowsToSend = rowsToSend, UpToDateKeys = upToDate };
 	}

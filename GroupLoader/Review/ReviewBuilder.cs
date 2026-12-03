@@ -49,11 +49,15 @@ internal static class ReviewBuilder
 	internal const string NotActiveMarkedNa = "Marked NA with 0 lives: treated as not active. No group was created and nothing is needed.";
 	internal const string NotActiveTurnedOff = "0 lives: treated as turned off. No group was created and nothing is needed.";
 
+	/// <summary>A row of an applied SetZero key: sent with 0 lives and loaded.</summary>
+	internal const string NotActiveSetZeroKept = "0 lives: turned off. The group is kept with 0 lives and the lives in the CRM were set to 0.";
+
 	internal static ReviewBook Build(ReviewInputs inputs)
 	{
 		var reference = inputs.Reference;
 		var resultsByKey = inputs.Results.ToLookup(r => r.Key);
 		var sentByKey = inputs.Plan.RowsToSend.ToLookup(r => r.Key);
+		var sentRows = inputs.Plan.RowsToSend.Select(r => r.ExcelRow).ToHashSet();
 		var keysWithProblems = LoadPlan.KeysWithProblems(inputs.Readings);
 		var outcomes = new Dictionary<GroupKey, KeyOutcome>();
 
@@ -81,6 +85,18 @@ internal static class ReviewBuilder
 			placed.Add((reading, RowPlace.Review));
 		}
 
+		// The procedure's answer for a sent key, read once per key.
+		KeyOutcome OutcomeFor(GroupKey key)
+		{
+			if (!outcomes.TryGetValue(key, out var outcome))
+			{
+				outcome = Interpret(key, sentByKey[key].ToList(), resultsByKey[key].ToList(), inputs);
+				outcomes[key] = outcome;
+			}
+
+			return outcome;
+		}
+
 		foreach (var reading in inputs.Readings)
 		{
 			switch (reading)
@@ -92,6 +108,26 @@ internal static class ReviewBuilder
 
 				case TurnedOffRow { Key: GroupKey offKey } when !keysWithProblems.ContainsKey(offKey) && inputs.TeamByKey.TryGetValue(offKey, out var offText):
 					ToTeam(reading, offText);
+					break;
+
+				// A SetZero key's row, sent with 0 lives.
+				case TurnedOffRow { Key: GroupKey sentKey } sentOff when inputs.Mode == RunMode.Apply && sentRows.Contains(sentOff.Source.ExcelRow):
+					switch (OutcomeFor(sentKey))
+					{
+						case KeyOutcome.Loaded:
+							notActive.Add(new NotActiveLine { Source = sentOff.Source, HowTreated = NotActiveSetZeroKept });
+							placed.Add((reading, RowPlace.NotActive));
+							break;
+						case KeyOutcome.ForBusiness zeroBusiness:
+							ToReview(reading, zeroBusiness.Message.Found, zeroBusiness.Message.Need);
+							break;
+						case KeyOutcome.ForTeam zeroTeam:
+							ToTeam(reading, zeroTeam.Text);
+							break;
+						default:
+							throw new InvalidOperationException($"Row {reading.Source.ExcelRow} has no outcome; this is a bug.");
+					}
+
 					break;
 
 				case TurnedOffRow off:
@@ -117,15 +153,7 @@ internal static class ReviewBuilder
 					break;
 
 				case LoadableRow loadable when inputs.Mode == RunMode.Apply && sentByKey.Contains(loadable.Group.Key):
-					var key = loadable.Group.Key;
-
-					if (!outcomes.TryGetValue(key, out var outcome))
-					{
-						outcome = Interpret(key, sentByKey[key].ToList(), resultsByKey[key].ToList(), inputs);
-						outcomes[key] = outcome;
-					}
-
-					switch (outcome)
+					switch (OutcomeFor(loadable.Group.Key))
 					{
 						case KeyOutcome.Loaded:
 							placed.Add((reading, RowPlace.Added));

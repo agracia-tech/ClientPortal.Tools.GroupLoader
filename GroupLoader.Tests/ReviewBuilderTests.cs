@@ -227,6 +227,7 @@ public sealed class ReviewBuilderTests
 			readings: readings,
 			activeGroups: active ?? Array.Empty<ActiveGroup>(),
 			allowedKeys: allowed,
+			zeroLivesKeys: new HashSet<GroupKey>(),
 			upToDateCandidates: allowed);
 		var results = answer is null ? Array.Empty<LoadResultRow>() : answer(plan);
 

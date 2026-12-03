@@ -42,6 +42,12 @@ internal sealed record TurnedOffRow : RowReading
 
 	/// <summary>Something else is wrong too (no LOB, no group name ...): the row is only ever "Not active".</summary>
 	public required bool HasOtherProblems { get; init; }
+
+	/// <summary>
+	/// The group with 0 lives, when nothing else is wrong and the key resolves: sent only when the key is SetZero (every
+	/// row of the key has 0 lives while the CRM still has lives), so the group is kept with 0 lives.
+	/// </summary>
+	public required GroupLoadRow? ZeroLivesGroup { get; init; }
 }
 
 /// <summary>The parent on record replaces the file's YH Client Parent #; the Parent # is never sent to the database.</summary>

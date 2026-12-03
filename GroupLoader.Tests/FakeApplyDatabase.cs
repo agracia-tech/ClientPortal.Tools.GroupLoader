@@ -46,7 +46,9 @@ internal sealed class FakeApplyDatabase : IApplyDatabase
 
 	public Task<IReadOnlyList<LifeCountOnRecord>> ReadOpenLifeCountsForKeyAsync(GroupKey key, DateOnly today, CancellationToken cancellationToken) =>
 		Task.FromResult<IReadOnlyList<LifeCountOnRecord>>(
-			_inserted.TryGetValue(key, out var lives) ? [FakeReference.Open(key, lives, livesId: 999, since: today)] : []);
+			_inserted.TryGetValue(key, out var lives)
+				? new[] { FakeReference.Open(key, lives, livesId: 999, since: today) }
+				: Array.Empty<LifeCountOnRecord>());
 
 	public Task<IReadOnlyList<LoadResultRow>> LoadGroupsAsync(IReadOnlyList<GroupLoadRow> rows, DateOnly effectiveDate, CancellationToken cancellationToken)
 	{
