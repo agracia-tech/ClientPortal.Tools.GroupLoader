@@ -220,7 +220,6 @@ internal static class Program
 			ExtraTeamLines = [],
 			Results = [],
 			SiblingGroups = [],
-			EffectiveDate = null,
 			Today = context.Today,
 			DryRun = false
 		});
@@ -262,15 +261,6 @@ internal static class Program
 		}
 
 		var noChange = context.CrmPlan.Values.Where(p => p.HeldBack is null && p.Action == CrmAction.NoChange).Select(p => p.Key).ToHashSet();
-		var candidates = noChange.Concat(approved.Select(p => p.Key)).ToHashSet();
-		var candidatePlan = LoadPlan.Create(context.Readings, context.ActiveGroups, candidates);
-
-		if (candidatePlan.KeysWithActiveGroups.Count > 0 && options.EffectiveDate is null)
-		{
-			throw new StopRunException(
-				$"{candidatePlan.KeysWithActiveGroups.Count} sub-account / LOB / program combinations to load already have groups today, and the file " +
-				"changes them. Replacing groups needs the date the change takes effect, so nothing was changed. Run again with --effective-date yyyy-MM-dd.");
-		}
 
 		var teamByKey = new Dictionary<GroupKey, string>(context.HeldBack);
 
@@ -322,7 +312,7 @@ internal static class Program
 			if (loadPlan.RowsToSend.Count > 0)
 			{
 				Console.WriteLine($"Loading {loadPlan.RowsToSend.Count:N0} group rows...");
-				results = await database.LoadAsync(context.TableType.ToRecords(loadPlan.RowsToSend), context.LoadedBy, options.EffectiveDate, cancellationToken);
+				results = await database.LoadAsync(context.TableType.ToRecords(loadPlan.RowsToSend), context.LoadedBy, context.Today, cancellationToken);
 			}
 			else
 			{
@@ -349,7 +339,6 @@ internal static class Program
 			ExtraTeamLines = match.Unmatched,
 			Results = results,
 			SiblingGroups = siblings,
-			EffectiveDate = options.EffectiveDate,
 			Today = context.Today,
 			DryRun = options.DryRun
 		});

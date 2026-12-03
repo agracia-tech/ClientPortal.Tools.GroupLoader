@@ -1,4 +1,3 @@
-using System.Globalization;
 using GroupLoader.Review;
 
 namespace GroupLoader.CommandLine;
@@ -9,12 +8,14 @@ namespace GroupLoader.CommandLine;
 /// </summary>
 internal sealed record RunOptions
 {
+	internal const string EffectiveDateRemoved = "--effective-date is no longer used: changes always take effect today.";
+
 	internal const string Usage =
 		"Usage:" + "\n" +
 		"  plan (default, writes nothing to the database):" + "\n" +
 		"    dotnet run -- --file \"<master list.xlsx>\" [--out \"<review workbook.xlsx>\"]" + "\n" +
 		"  apply the approved CRM lives and load the groups:" + "\n" +
-		"    dotnet run -- --file \"<master list.xlsx>\" --apply --approved \"<approval workbook.xlsx>\" [--effective-date yyyy-MM-dd] [--dry-run] [--out \"<review workbook.xlsx>\"]";
+		"    dotnet run -- --file \"<master list.xlsx>\" --apply --approved \"<approval workbook.xlsx>\" [--dry-run] [--out \"<review workbook.xlsx>\"]";
 
 	private RunOptions()
 	{
@@ -34,9 +35,6 @@ internal sealed record RunOptions
 	/// <summary>Apply: the approval workbook the business sent back.</summary>
 	public required string? ApprovedPath { get; init; }
 
-	/// <summary>Apply: effective date for keys that already have groups; null when not given.</summary>
-	public required DateOnly? EffectiveDate { get; init; }
-
 	/// <summary>Apply: everything runs inside one transaction that is rolled back.</summary>
 	public required bool DryRun { get; init; }
 
@@ -45,7 +43,6 @@ internal sealed record RunOptions
 		string? file = null;
 		string? output = null;
 		string? approved = null;
-		DateOnly? effectiveDate = null;
 		var dryRun = false;
 		var plan = false;
 		var apply = false;
@@ -72,14 +69,8 @@ internal sealed record RunOptions
 					approved = ValueAfter(args, ref i, name);
 					break;
 				case "--effective-date":
-					var text = ValueAfter(args, ref i, name);
-					if (!DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var date))
-					{
-						throw new StopRunException($"--effective-date must be a date written yyyy-MM-dd; '{text}' is not.");
-					}
-
-					effectiveDate = date;
-					break;
+					// Every CRM change and every corrective load takes effect on dbo.GetEasternDate(), read at start.
+					throw new StopRunException(EffectiveDateRemoved);
 				case "--dry-run":
 					dryRun = true;
 					break;
@@ -99,9 +90,9 @@ internal sealed record RunOptions
 			throw new StopRunException($"--plan and --apply cannot be given together.{Environment.NewLine}{Usage}");
 		}
 
-		if (!apply && (approved is not null || dryRun || effectiveDate is not null))
+		if (!apply && (approved is not null || dryRun))
 		{
-			throw new StopRunException($"--approved, --dry-run and --effective-date go with --apply; --plan writes nothing to the database.{Environment.NewLine}{Usage}");
+			throw new StopRunException($"--approved and --dry-run go with --apply; --plan writes nothing to the database.{Environment.NewLine}{Usage}");
 		}
 
 		if (apply && string.IsNullOrWhiteSpace(approved))
@@ -148,7 +139,6 @@ internal sealed record RunOptions
 			ReviewPath = reviewPath,
 			ApprovalPath = approvalPath,
 			ApprovedPath = approvedPath,
-			EffectiveDate = effectiveDate,
 			DryRun = dryRun
 		};
 	}

@@ -418,7 +418,7 @@ internal sealed partial class YhcoreDatabase
 	internal async Task<IReadOnlyList<LoadResultRow>> LoadAsync(
 		IReadOnlyList<SqlDataRecord> rows,
 		SqlParameter loadedBy,
-		DateOnly? effectiveDate,
+		DateOnly effectiveDate,
 		CancellationToken cancellationToken)
 	{
 		if (rows.Count == 0)
@@ -432,7 +432,7 @@ internal sealed partial class YhcoreDatabase
 		command.Parameters.Add(loadedBy);
 		command.Parameters.Add(new SqlParameter("@EffectiveDate", SqlDbType.Date)
 		{
-			Value = effectiveDate is { } date ? (object)date.ToDateTime(TimeOnly.MinValue) : DBNull.Value
+			Value = effectiveDate.ToDateTime(TimeOnly.MinValue)
 		});
 
 		await using var reader = await command.ExecuteReaderAsync(cancellationToken);

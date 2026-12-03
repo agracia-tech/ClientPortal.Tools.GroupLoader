@@ -34,8 +34,7 @@ internal sealed record ReviewInputs
 	/// <summary>Groups under other sub-accounts of the same parents, for the duplicate-name message.</summary>
 	public required IReadOnlyList<SiblingGroup> SiblingGroups { get; init; }
 
-	public required DateOnly? EffectiveDate { get; init; }
-
+	/// <summary>dbo.GetEasternDate(): the date every CRM change and every corrective load takes effect.</summary>
 	public required DateOnly Today { get; init; }
 
 	public required bool DryRun { get; init; }
@@ -327,7 +326,7 @@ internal static class ReviewBuilder
 				return new KeyOutcome.ForTeam { Text = LoadMessages.EffectiveDateRequired };
 
 			case ProcedureVocabulary.EffectiveDateNotAfterCurrentCounts:
-				return new KeyOutcome.ForTeam { Text = LoadMessages.EffectiveDateNotAfterCurrentCounts(inputs.EffectiveDate, result.StartDate) };
+				return new KeyOutcome.ForTeam { Text = LoadMessages.EffectiveDateNotAfterCurrentCounts(inputs.Today, result.StartDate) };
 
 			default:
 				// NoOpenRow and DoesNotReconcile included: once the CRM holds the list total they are not a list problem.

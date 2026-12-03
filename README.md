@@ -12,7 +12,8 @@ Dev-only console tool. The master client list is the source for the new breakdow
   its numbers still equal the recomputed plan.
 
 It refuses to run against anything other than `sql-yh-dev-eus-01` / `yhcore_latest`. "Today" is
-`dbo.GetEasternDate()`, read once at start. It never writes to `dbo.Clients`.
+`dbo.GetEasternDate()`, read once at start: every CRM change and every group load takes effect today, so there
+is no effective-date option (`--effective-date` is refused). It never writes to `dbo.Clients`.
 
 ## Set up once
 
@@ -30,7 +31,7 @@ dotnet run -- --file "<master list.xlsx>" [--out "<review workbook.xlsx>"]
 ```
 
 ```bash
-dotnet run -- --file "<master list.xlsx>" --apply --approved "<approval workbook returned>" [--effective-date yyyy-MM-dd] [--dry-run] [--out "<path>"]
+dotnet run -- --file "<master list.xlsx>" --apply --approved "<approval workbook returned>" [--dry-run] [--out "<path>"]
 ```
 
 | Option | Meaning |
@@ -39,7 +40,6 @@ dotnet run -- --file "<master list.xlsx>" --apply --approved "<approval workbook
 | `--plan` | The default: the two workbooks, nothing written to the database. |
 | `--apply` | Apply the approved CRM changes and load the groups. Needs `--approved`. |
 | `--approved` | The approval workbook the business sent back; deleted rows are not applied. |
-| `--effective-date` | Needed when a key to load already has groups. |
 | `--dry-run` | Apply only: everything inside one transaction that is rolled back; the workbook says nothing was saved. |
 | `--out` | Review workbook path. Default: `<input name> - Rows to Review.xlsx` next to the input. |
 

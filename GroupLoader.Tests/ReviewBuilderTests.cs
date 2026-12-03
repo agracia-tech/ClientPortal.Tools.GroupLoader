@@ -236,7 +236,6 @@ public sealed class ReviewBuilderTests
 			ExtraTeamLines = [],
 			Results = mode == RunMode.Plan ? Array.Empty<LoadResultRow>() : results,
 			SiblingGroups = [],
-			EffectiveDate = null,
 			Today = Today,
 			DryRun = dryRun
 		});

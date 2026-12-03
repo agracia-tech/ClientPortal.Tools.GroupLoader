@@ -47,11 +47,14 @@ internal static class LoadMessages
 	internal static string MultipleOpenRows(SubClientId sub, string lob, string program) =>
 		$"We have more than one open life count for sub-account {sub.Text} in {lob} / {program}, so the groups cannot be matched to one of them. The extra one must be closed first.";
 
+	/// <summary>The tool always sends today as @EffectiveDate, so this answer means something else is wrong.</summary>
 	internal static string EffectiveDateRequired =>
-		"This sub-account already has groups, so the change needs an effective date. Run again with --effective-date.";
+		"The load asked for an effective date although the tool sent today's; this needs a look.";
 
-	internal static string EffectiveDateNotAfterCurrentCounts(DateOnly? effectiveDate, DateOnly? start) =>
-		$"The effective date {DateOrUnknown(effectiveDate)} is not after the date the current life count started ({DateOrUnknown(start)}). Run again with a later date.";
+	/// <summary>Changes take effect today; a group or count of the key that starts today (or later) blocks that.</summary>
+	internal static string EffectiveDateNotAfterCurrentCounts(DateOnly today, DateOnly? start) =>
+		$"Changes take effect today ({Counts.IsoDate(today)}), but a group or count of this sub-account already starts on {DateOrUnknown(start)}. " +
+		"Run --apply again on a later day.";
 
 	internal static string Unexplained(string outcome, string? reason) =>
 		$"The load returned '{outcome} / {reason}', which this tool does not explain yet.";

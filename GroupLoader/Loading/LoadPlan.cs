@@ -23,9 +23,6 @@ internal sealed record LoadPlan
 
 	public required IReadOnlySet<GroupKey> UpToDateKeys { get; init; }
 
-	/// <summary>Keys to send that already have active groups: replacing them needs --effective-date.</summary>
-	public required IReadOnlySet<GroupKey> KeysWithActiveGroups { get; init; }
-
 	/// <param name="readings">Every row.</param>
 	/// <param name="activeGroups">Groups active today for the keys.</param>
 	/// <param name="allowedKeys">The keys that may be sent: no list problem, not held back, and their CRM lives in place.</param>
@@ -34,7 +31,6 @@ internal sealed record LoadPlan
 		var activeByKey = activeGroups.ToLookup(g => g.Key);
 		var keysWithProblems = KeysWithProblems(readings);
 		var upToDate = new HashSet<GroupKey>();
-		var withActiveGroups = new HashSet<GroupKey>();
 		var rowsToSend = new List<GroupLoadRow>();
 
 		// A key with a problem on any of its rows is held back whole: none of its rows is sent.
@@ -51,15 +47,10 @@ internal sealed record LoadPlan
 				continue;
 			}
 
-			if (active.Count > 0)
-			{
-				withActiveGroups.Add(key.Key);
-			}
-
 			rowsToSend.AddRange(key.Select(r => r.Group));
 		}
 
-		return new LoadPlan { RowsToSend = rowsToSend, UpToDateKeys = upToDate, KeysWithActiveGroups = withActiveGroups };
+		return new LoadPlan { RowsToSend = rowsToSend, UpToDateKeys = upToDate };
 	}
 
 	/// <summary>Keys with at least one row that has a problem, with the first such row's number.</summary>
