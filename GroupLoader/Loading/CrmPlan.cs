@@ -39,10 +39,7 @@ internal enum HeldBackReason
 	OtherProgramOnSubAccount,
 
 	/// <summary>The list creates both channels on a sub-account that has no open row. Only when LifeCounts.EnforceSingleChannelPerClient is 1.</summary>
-	BothProgramsOnNewSubAccount,
-
-	/// <summary>The key has active groups and its total changes: changing a life count under groups is not designed yet.</summary>
-	HasGroupsAndTotalChanges
+	BothProgramsOnNewSubAccount
 }
 
 /// <summary>The plan for one key (sub-account + LOB + program) whose rows have no problem on the list.</summary>
@@ -82,7 +79,6 @@ internal static class CrmPlanner
 	/// <param name="readings">Every row of the list.</param>
 	/// <param name="reference">Catalogs and clients.</param>
 	/// <param name="onRecord">The crm.LifeCounts rows open today.</param>
-	/// <param name="activeGroups">Groups active today for the keys.</param>
 	/// <param name="today">dbo.GetEasternDate().</param>
 	/// <param name="enforceSingleChannel">
 	/// dbo.fn_GetConfigBool('LifeCounts.EnforceSingleChannelPerClient') is 1: crm.usp_LifeCounts_Insert refuses a
@@ -92,12 +88,10 @@ internal static class CrmPlanner
 		IReadOnlyList<RowReading> readings,
 		ReferenceData reference,
 		OnRecord onRecord,
-		IReadOnlyList<ActiveGroup> activeGroups,
 		DateOnly today,
 		bool enforceSingleChannel)
 	{
 		var keysWithProblems = LoadPlan.KeysWithProblems(readings);
-		var keysWithGroups = activeGroups.Select(g => g.Key).ToHashSet();
 
 		// First pass: the action, from the list total and the rows open today.
 		var firstPass = readings
@@ -137,7 +131,6 @@ internal static class CrmPlanner
 					plan: p,
 					reference: reference,
 					onRecord: onRecord,
-					keysWithGroups: keysWithGroups,
 					newOnBothChannels: newOnBothChannels,
 					today: today,
 					enforceSingleChannel: enforceSingleChannel)
@@ -167,7 +160,6 @@ internal static class CrmPlanner
 		CrmKeyPlan plan,
 		ReferenceData reference,
 		OnRecord onRecord,
-		HashSet<GroupKey> keysWithGroups,
 		HashSet<SubClientId> newOnBothChannels,
 		DateOnly today,
 		bool enforceSingleChannel)
@@ -202,11 +194,6 @@ internal static class CrmPlanner
 		if (enforceSingleChannel && plan.Action == CrmAction.Create && newOnBothChannels.Contains(sub))
 		{
 			return HeldBackReason.BothProgramsOnNewSubAccount;
-		}
-
-		if (plan.Action is CrmAction.Change or CrmAction.SetZero && keysWithGroups.Contains(plan.Key))
-		{
-			return HeldBackReason.HasGroupsAndTotalChanges;
 		}
 
 		return null;

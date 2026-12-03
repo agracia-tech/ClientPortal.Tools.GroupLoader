@@ -70,7 +70,8 @@ internal static class Program
 
 		public required TableTypeShape TableType { get; init; }
 
-		public required SqlParameter LoadedBy { get; init; }
+		/// <summary>crm.usp_LoadClientGroups, checked; it builds a new @LoadedBy for every call.</summary>
+		public required ProcedureShape Procedure { get; init; }
 
 		public required ReferenceData Reference { get; init; }
 
@@ -141,7 +142,9 @@ internal static class Program
 		await database.CheckSchemaAsync(cancellationToken);
 		var tableType = TableTypeShape.Create(await database.ReadTableTypeAsync(cancellationToken));
 		var procedure = ProcedureShape.Create(await database.ReadProcedureParametersAsync(ProcedureShape.ProcedureName, cancellationToken));
-		var loadedBy = procedure.LoadedByParameter(identity.LoginName);
+
+		// Built once here only so that a login too long for @LoadedBy stops the run now, before any write.
+		_ = procedure.LoadedByParameter(identity.LoginName);
 
 		CrmProcedures.Check(
 			CrmProcedures.Deactivate,
@@ -175,7 +178,6 @@ internal static class Program
 			readings: readings,
 			reference: reference,
 			onRecord: onRecord,
-			activeGroups: activeGroups,
 			today: today,
 			enforceSingleChannel: enforceSingleChannel);
 		var heldBack = crmPlan.Values
@@ -188,7 +190,7 @@ internal static class Program
 			Identity = identity,
 			Today = today,
 			TableType = tableType,
-			LoadedBy = loadedBy,
+			Procedure = procedure,
 			Reference = reference,
 			Readings = readings,
 			OnRecord = onRecord,
@@ -209,13 +211,18 @@ internal static class Program
 			.Where(p => p.HeldBack is null && p.Action is CrmAction.NoChange or CrmAction.Create or CrmAction.Change)
 			.Select(p => p.Key)
 			.ToHashSet();
+		var noChange = NoChangeKeys(context);
 
 		var book = ReviewBuilder.Build(new ReviewInputs
 		{
 			Mode = RunMode.Plan,
 			Readings = context.Readings,
 			Reference = context.Reference,
-			Plan = LoadPlan.Create(context.Readings, context.ActiveGroups, ready),
+			Plan = LoadPlan.Create(
+				readings: context.Readings,
+				activeGroups: context.ActiveGroups,
+				allowedKeys: ready,
+				upToDateCandidates: noChange),
 			TeamByKey = context.HeldBack,
 			ExtraTeamLines = [],
 			Results = [],
@@ -260,73 +267,41 @@ internal static class Program
 			throw new StopRunException($"The list total of sub-account {string.Join(", ", tooLarge)} does not fit @LifeCount INT. Nothing was changed.");
 		}
 
-		var noChange = context.CrmPlan.Values.Where(p => p.HeldBack is null && p.Action == CrmAction.NoChange).Select(p => p.Key).ToHashSet();
+		var noChange = NoChangeKeys(context);
+		var keys = context.CrmPlan.Keys.ToHashSet();
+		var everGrouped = await database.ReadKeysEverGroupedAsync(keys, cancellationToken);
+		var plan = LoadPlan.Create(
+			readings: context.Readings,
+			activeGroups: context.ActiveGroups,
+			allowedKeys: noChange.Concat(match.Approved).ToHashSet(),
+			upToDateCandidates: noChange);
+
+		Console.WriteLine(
+			$"Applying {approved.Count:N0} approved CRM changes ({approved.Count(p => !everGrouped.Contains(p.Key)):N0} on keys with no group, " +
+			$"{approved.Count(p => everGrouped.Contains(p.Key)):N0} on keys with groups){(options.DryRun ? " - dry run: rolled back at the end" : string.Empty)}...");
+
+		var outcome = await ApplyRunner.RunAsync(
+			new ApplyDatabase(database, context.TableType, context.Procedure, context.Identity.LoginName),
+			new ApplyRequest
+			{
+				CrmPlan = context.CrmPlan,
+				Approved = match.Approved,
+				EverGrouped = everGrouped,
+				Plan = plan,
+				User = user,
+				Today = context.Today,
+				DryRun = options.DryRun
+			},
+			cancellationToken);
+
+		// Groups of other sub-accounts using a repeated name: read after the run, from what is in yhcore.
+		var siblings = await database.ReadSiblingGroupsAsync(ReviewBuilder.SiblingScopes(outcome.Results, context.Reference), context.Today, cancellationToken);
 
 		var teamByKey = new Dictionary<GroupKey, string>(context.HeldBack);
 
-		foreach (var (key, reason) in match.NotApplied)
+		foreach (var (key, reason) in match.NotApplied.Concat(outcome.TeamByKey))
 		{
 			teamByKey[key] = reason;
-		}
-
-		Console.WriteLine(options.DryRun
-			? $"Applying {approved.Count:N0} approved CRM changes (dry run: rolled back at the end)..."
-			: $"Applying {approved.Count:N0} approved CRM changes...");
-
-		IReadOnlyList<LoadResultRow> results = [];
-		IReadOnlyList<SiblingGroup> siblings = [];
-		LoadPlan loadPlan;
-		CrmApplyResult crm;
-
-		if (options.DryRun)
-		{
-			await database.BeginTransactionAsync(cancellationToken);
-		}
-
-		try
-		{
-			crm = await CrmApplier.ApplyAsync(database, approved, user, context.Today, options.DryRun, cancellationToken);
-
-			foreach (var (key, reason) in crm.Failed)
-			{
-				teamByKey[key] = reason;
-			}
-
-			if (crm.DryRunInterrupted)
-			{
-				// The outer transaction is gone: sending anything more would no longer be rolled back.
-				foreach (var key in noChange)
-				{
-					teamByKey.TryAdd(key, CrmMessages.DryRunInterrupted);
-				}
-
-				foreach (var key in crm.Applied)
-				{
-					teamByKey[key] = CrmMessages.DryRunInterrupted;
-				}
-			}
-
-			IReadOnlySet<GroupKey> allowed = crm.DryRunInterrupted ? new HashSet<GroupKey>() : noChange.Concat(crm.Applied).ToHashSet();
-			loadPlan = LoadPlan.Create(context.Readings, context.ActiveGroups, allowed);
-
-			if (loadPlan.RowsToSend.Count > 0)
-			{
-				Console.WriteLine($"Loading {loadPlan.RowsToSend.Count:N0} group rows...");
-				results = await database.LoadAsync(context.TableType.ToRecords(loadPlan.RowsToSend), context.LoadedBy, context.Today, cancellationToken);
-			}
-			else
-			{
-				Console.WriteLine("No group rows to load.");
-			}
-
-			siblings = await database.ReadSiblingGroupsAsync(ReviewBuilder.SiblingScopes(results, context.Reference), context.Today, cancellationToken);
-		}
-		finally
-		{
-			if (options.DryRun)
-			{
-				await database.RollbackAsync();
-			}
 		}
 
 		var book = ReviewBuilder.Build(new ReviewInputs
@@ -334,10 +309,10 @@ internal static class Program
 			Mode = RunMode.Apply,
 			Readings = context.Readings,
 			Reference = context.Reference,
-			Plan = loadPlan,
+			Plan = new LoadPlan { RowsToSend = outcome.RowsSent, UpToDateKeys = plan.UpToDateKeys },
 			TeamByKey = teamByKey,
 			ExtraTeamLines = match.Unmatched,
-			Results = results,
+			Results = outcome.Results,
 			SiblingGroups = siblings,
 			Today = context.Today,
 			DryRun = options.DryRun
@@ -346,15 +321,20 @@ internal static class Program
 		ReviewWorkbookWriter.Write(book, options.ReviewPath);
 		PrintSummary(book, options.ReviewPath);
 		Console.WriteLine();
-		Console.WriteLine($"CRM changes: applied {crm.Applied.Count:N0}{(options.DryRun ? " (dry run: rolled back)" : string.Empty)}, " +
-			$"failed {crm.Failed.Count:N0}, not approved or changed since approval {match.NotApplied.Count:N0}, " +
+		Console.WriteLine($"CRM changes: applied {outcome.CrmApplied.Count:N0}{(options.DryRun ? " (dry run: rolled back)" : string.Empty)}, " +
+			$"not applied {outcome.CrmNotApplied:N0}, not approved or changed since approval {match.NotApplied.Count:N0}, " +
 			$"approved lines matching nothing {match.Unmatched.Count:N0}");
+		Console.WriteLine($"Step 3 answers for other keys (counted only): default created {outcome.Step3DefaultsCreated:N0}, " +
+			$"default not created {outcome.Step3DefaultsNotCreated:N0}, other {outcome.Step3OtherAnswers:N0}");
 
-		if (crm.DryRunInterrupted)
+		if (outcome.DryRunInterrupted)
 		{
-			Console.WriteLine("The dry run stopped early: a CRM procedure rolled back its transaction. See 'For our team'.");
+			Console.WriteLine("The dry run stopped early: a procedure rolled back its transaction. See 'For our team'.");
 		}
 	}
+
+	private static HashSet<GroupKey> NoChangeKeys(Context context) =>
+		context.CrmPlan.Values.Where(p => p.HeldBack is null && p.Action == CrmAction.NoChange).Select(p => p.Key).ToHashSet();
 
 	/* ---- plumbing ----------------------------------------------------------------------------- */
 

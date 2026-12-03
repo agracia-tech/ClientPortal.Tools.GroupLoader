@@ -164,27 +164,14 @@ public sealed class CrmPlannerTests
 		});
 	}
 
-	[Fact]
-	public void A_changed_total_under_existing_groups_is_held_back()
-	{
-		var plan = Single(
-			[Row(lives: 25)],
-			open: [Open(East, 30)],
-			groups: [new ActiveGroup { Key = East, GroupName = "Group A", OpenCount = 30 }]);
-
-		Assert.Equal(HeldBackReason.HasGroupsAndTotalChanges, plan.HeldBack);
-	}
-
 	/* ---- helpers ------------------------------------------------------------------------------ */
 
 	/// <param name="rows">The master list.</param>
 	/// <param name="open">The crm.LifeCounts rows open today.</param>
-	/// <param name="groups">Groups active today.</param>
 	/// <param name="enforceSingleChannel">LifeCounts.EnforceSingleChannelPerClient; 1 unless a test says otherwise.</param>
 	internal static IReadOnlyDictionary<GroupKey, CrmKeyPlan> Plan(
 		IReadOnlyList<MasterListRow> rows,
 		IReadOnlyList<LifeCountOnRecord> open,
-		IReadOnlyList<ActiveGroup>? groups = null,
 		bool enforceSingleChannel = true)
 	{
 		var reference = Create();
@@ -193,7 +180,6 @@ public sealed class CrmPlannerTests
 			readings: RowParser.ParseAll(rows, reference),
 			reference: reference,
 			onRecord: OnRecord.Create(open),
-			activeGroups: groups ?? Array.Empty<ActiveGroup>(),
 			today: Today,
 			enforceSingleChannel: enforceSingleChannel);
 	}
@@ -212,9 +198,6 @@ public sealed class CrmPlannerTests
 		open: [Open(Key(AcmeEast, Medicare, Rx), 40)],
 		enforceSingleChannel: enforceSingleChannel);
 
-	private static CrmKeyPlan Single(
-		IReadOnlyList<MasterListRow> rows,
-		IReadOnlyList<LifeCountOnRecord> open,
-		IReadOnlyList<ActiveGroup>? groups = null) =>
-		Assert.Single(Plan(rows, open, groups)).Value;
+	private static CrmKeyPlan Single(IReadOnlyList<MasterListRow> rows, IReadOnlyList<LifeCountOnRecord> open) =>
+		Assert.Single(Plan(rows, open)).Value;
 }

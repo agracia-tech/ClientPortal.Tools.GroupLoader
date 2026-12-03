@@ -14,8 +14,8 @@ internal sealed record ActiveGroup
 }
 
 /// <summary>
-/// What is sent. A key (sub-account + LOB + program) whose rows in the file are exactly the groups active today,
-/// with exactly their open counts, is already up to date and is not sent.
+/// What may be sent to crm.usp_LoadClientGroups. A NoChange key (sub-account + LOB + program) whose rows in the file
+/// are exactly the groups active today, with exactly their open counts, is already up to date and is not sent.
 /// </summary>
 internal sealed record LoadPlan
 {
@@ -26,7 +26,15 @@ internal sealed record LoadPlan
 	/// <param name="readings">Every row.</param>
 	/// <param name="activeGroups">Groups active today for the keys.</param>
 	/// <param name="allowedKeys">The keys that may be sent: no list problem, not held back, and their CRM lives in place.</param>
-	internal static LoadPlan Create(IReadOnlyList<RowReading> readings, IReadOnlyList<ActiveGroup> activeGroups, IReadOnlySet<GroupKey> allowedKeys)
+	/// <param name="upToDateCandidates">
+	/// The keys skipped when their active groups already equal the list (names trimmed, compared case-insensitively,
+	/// same counts): the NoChange keys. Any other allowed key is sent whatever its groups.
+	/// </param>
+	internal static LoadPlan Create(
+		IReadOnlyList<RowReading> readings,
+		IReadOnlyList<ActiveGroup> activeGroups,
+		IReadOnlySet<GroupKey> allowedKeys,
+		IReadOnlySet<GroupKey> upToDateCandidates)
 	{
 		var activeByKey = activeGroups.ToLookup(g => g.Key);
 		var keysWithProblems = KeysWithProblems(readings);
@@ -39,15 +47,15 @@ internal sealed record LoadPlan
 			.Where(r => !keysWithProblems.ContainsKey(r.Group.Key) && allowedKeys.Contains(r.Group.Key))
 			.GroupBy(r => r.Group.Key))
 		{
-			var active = activeByKey[key.Key].ToList();
+			var rows = key.Select(r => r.Group).ToList();
 
-			if (IsUpToDate(key.Select(r => r.Group).ToList(), active))
+			if (upToDateCandidates.Contains(key.Key) && IsUpToDate(rows, activeByKey[key.Key].ToList()))
 			{
 				upToDate.Add(key.Key);
 				continue;
 			}
 
-			rowsToSend.AddRange(key.Select(r => r.Group));
+			rowsToSend.AddRange(rows);
 		}
 
 		return new LoadPlan { RowsToSend = rowsToSend, UpToDateKeys = upToDate };

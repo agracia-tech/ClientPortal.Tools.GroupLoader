@@ -223,7 +223,11 @@ public sealed class ReviewBuilderTests
 		var readings = RowParser.ParseAll(rows, reference);
 		var team = teamByKey ?? new Dictionary<GroupKey, string>();
 		var allowed = readings.OfType<LoadableRow>().Select(r => r.Group.Key).Where(k => !team.ContainsKey(k)).ToHashSet();
-		var plan = LoadPlan.Create(readings, active ?? Array.Empty<ActiveGroup>(), allowed);
+		var plan = LoadPlan.Create(
+			readings: readings,
+			activeGroups: active ?? Array.Empty<ActiveGroup>(),
+			allowedKeys: allowed,
+			upToDateCandidates: allowed);
 		var results = answer is null ? Array.Empty<LoadResultRow>() : answer(plan);
 
 		return ReviewBuilder.Build(new ReviewInputs

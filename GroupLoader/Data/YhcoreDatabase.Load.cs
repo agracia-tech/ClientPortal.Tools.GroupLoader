@@ -358,6 +358,52 @@ internal sealed partial class YhcoreDatabase
 			parameters: p => p.Add(DateParameter("@Today", today)));
 	}
 
+	/// <summary>
+	/// The keys with ANY crm.ClientGroup row, whatever its dates (the default group included): the procedure's own
+	/// test for a Corrective load. A key not returned has never had a group (an Initial load).
+	/// </summary>
+	internal async Task<IReadOnlySet<GroupKey>> ReadKeysEverGroupedAsync(IReadOnlyCollection<GroupKey> keys, CancellationToken cancellationToken)
+	{
+		if (keys.Count == 0)
+		{
+			return new HashSet<GroupKey>();
+		}
+
+		var table = new DataTable();
+		table.Columns.Add("ClientID", typeof(int));
+		table.Columns.Add("LOBID", typeof(int));
+		table.Columns.Add("ChannelId", typeof(int));
+
+		foreach (var key in keys)
+		{
+			table.Rows.Add(key.SubClientId.Value, key.LobId.Value, key.ChannelId.Value);
+		}
+
+		await FillTempTableAsync(
+			create: "CREATE TABLE #GroupLoaderEverGrouped (ClientID int NOT NULL, LOBID int NOT NULL, ChannelId int NOT NULL, PRIMARY KEY (ClientID, LOBID, ChannelId));",
+			tableName: "#GroupLoaderEverGrouped",
+			rows: table,
+			cancellationToken: cancellationToken);
+
+		const string sql = """
+			SELECT DISTINCT g.ClientID, g.LOBID, g.ChannelId
+			FROM crm.ClientGroup AS g
+			JOIN #GroupLoaderEverGrouped AS k ON k.ClientID = g.ClientID AND k.LOBID = g.LOBID AND k.ChannelId = g.ChannelId;
+			""";
+
+		var rows = await ReadAsync(
+			sql: sql,
+			source: "crm.ClientGroup",
+			columns: ["ClientID", "LOBID", "ChannelId"],
+			map: c => new GroupKey(
+				SubClientId: new SubClientId(c.Int32("ClientID")),
+				LobId: new LobId(c.Int32("LOBID")),
+				ChannelId: new ChannelId(c.Int32("ChannelId"))),
+			cancellationToken: cancellationToken);
+
+		return rows.ToHashSet();
+	}
+
 	/// <summary>Groups active today under any sub-account of the given parents, in the given LOB and program.</summary>
 	internal async Task<IReadOnlyList<SiblingGroup>> ReadSiblingGroupsAsync(
 		IReadOnlyCollection<(ParentClientId Parent, LobId LobId, ChannelId ChannelId)> scopes,

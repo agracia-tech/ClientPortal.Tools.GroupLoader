@@ -28,9 +28,6 @@ internal static class CrmMessages
 				$"Sub-account {sub} already has lives under {OtherPrograms(plan, reference, onRecord)} in the CRM, and a sub-account can have only one program, so {scope} cannot be changed.",
 			HeldBackReason.BothProgramsOnNewSubAccount =>
 				$"The list gives sub-account {sub} lives under both Medical and Pharmacy, and it has none in the CRM yet; a sub-account can have only one program.",
-			HeldBackReason.HasGroupsAndTotalChanges =>
-				$"Sub-account {sub} already has groups in {scope}, and the list changes its lives from {Counts.Number(plan.CrmToday ?? 0)} to {Counts.Number(plan.ListTotal)}. " +
-				"Changing the lives under existing groups is not designed yet.",
 			_ => throw new InvalidOperationException($"Key {sub} is not held back; this is a bug.")
 		};
 	}
@@ -48,6 +45,26 @@ internal static class CrmMessages
 
 	internal static string CheckFailed(long listTotal) =>
 		$"After the change, the CRM does not show exactly one open life count of {Counts.Number(listTotal)} for this sub-account, LOB and program.";
+
+	/// <summary>Step 2 (keys with no group ever): the one load call failed. Any CRM change of step 1 stays.</summary>
+	internal static string LoadFailed(string serverMessage, bool crmChanged) => crmChanged
+		? $"The load failed ({serverMessage}). The groups were not added; the lives in the CRM were updated and stay as updated."
+		: $"The load failed ({serverMessage}). The groups were not added and nothing changed for this sub-account.";
+
+	/// <summary>Step 3 (keys with groups): the load for this key failed; the key's transaction was rolled back.</summary>
+	internal static string LoadFailedUndone(string serverMessage, bool crmChanged) => crmChanged
+		? $"The load failed ({serverMessage}); its CRM change was undone, so nothing changed for it."
+		: $"The load failed ({serverMessage}); nothing changed for it.";
+
+	/// <summary>Step 3: the load did not answer Loaded for this key; the key's transaction was rolled back.</summary>
+	internal static string LoadRefusedUndone(string answer, bool crmChanged) => crmChanged
+		? $"The load refused this sub-account's groups ({answer}); its CRM change was undone, so nothing changed for it."
+		: $"The load refused this sub-account's groups ({answer}); nothing changed for it.";
+
+	/// <summary>Step 3: a key with groups and an approved change, none of whose rows can be sent.</summary>
+	internal static string NothingToSend =>
+		"No row of this sub-account, LOB and program can be sent (each row with 0 lives also has another problem on the list), " +
+		"so its CRM change was not made.";
 
 	internal static string DryRunInterrupted =>
 		"Not tried: a CRM procedure rolled back the whole dry run at an earlier line, so the dry run stopped there.";
