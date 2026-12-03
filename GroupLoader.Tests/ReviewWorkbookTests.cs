@@ -117,7 +117,7 @@ public sealed class ReviewWorkbookTests
 		rows:
 		[
 			Row(excelRow: 2),
-			Row(excelRow: 3, groupName: Blank, lob: Blank),
+			Row(excelRow: 3, groupName: MasterRows.Blank, lob: MasterRows.Blank),           
 			Row(excelRow: 4, sub: "NA", lives: 0),
 			Row(excelRow: 5, sub: AcmeWest, parent: BetaCare)
 		],
